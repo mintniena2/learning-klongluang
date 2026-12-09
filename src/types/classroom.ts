@@ -18,6 +18,33 @@ export interface MatchingPair {
   match: string;
 }
 
+export interface AssignmentRubricItem {
+  keywords: string[];
+  guide?: string;
+}
+
+export interface PerTaskGradeResult {
+  taskIndex: number;
+  score: number;
+  maxScore: number;
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  comment: string;
+}
+
+export interface AiGradeResult {
+  score: number;
+  maxScore: number;
+  mode: 'ai-hybrid' | 'keyword-only';
+  submissionTiming: 'on-time' | 'late' | 'unknown';
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  feedback: string;
+  confidence: 'high' | 'medium' | 'low';
+  note?: string;
+  perTask: PerTaskGradeResult[];
+}
+
 export interface Lesson {
   id: string;
   code: string;
@@ -26,6 +53,8 @@ export interface Lesson {
   isLocked: boolean;
   pages: LessonPage[];
   assignmentTasks: string[];
+  assignmentRubrics?: AssignmentRubricItem[];
+  dueDate?: string;
   questions: QuizQuestion[];
   gameMode?: 'matching' | 'flip';
   customMatchingPairs?: MatchingPair[];
@@ -83,6 +112,7 @@ export interface CmsSettings {
   kpcMessage: string;
   readSecondsPerPage: number;
   deletedLessonIds: string[];
+  aiAutoGradeOnSubmit?: boolean;
   updatedAt?: string;
 }
 
