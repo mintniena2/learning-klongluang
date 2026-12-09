@@ -34,6 +34,7 @@ export const DEFAULT_CMS_SETTINGS: CmsSettings = {
   kpcMessage: 'อย่าลืมเก็บคะแนน กพช.!',
   readSecondsPerPage: 10,
   deletedLessonIds: [],
+  aiAutoGradeOnSubmit: false,
 };
 
 export function normalizeStdId(id: unknown): string {
@@ -371,6 +372,31 @@ async function postCloudPayload(action: string, data: unknown): Promise<boolean>
     console.error('ส่งข้อมูลล้มเหลว:', err);
     return false;
   }
+  export async function postCloudPayloadWithResponse<T = unknown>(
+  action: string,
+  data: unknown
+): Promise<{ ok: boolean; data?: T; error?: string }> {
+  if (!GOOGLE_SCRIPT_URL || GOOGLE_SCRIPT_URL.includes('วาง_URL')) {
+    return { ok: false, error: 'ยังไม่ได้ตั้งค่า GOOGLE_SCRIPT_URL' };
+  }
+  try {
+    const res = await fetch(GOOGLE_SCRIPT_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, data }),
+    });
+    const text = await res.text();
+    try {
+      const json = JSON.parse(text) as T;
+      return { ok: true, data: json };
+    } catch {
+      return { ok: false, error: 'Apps Script ยังเป็นเวอร์ชันเก่า (ยังไม่รองรับการตอบกลับผล AI)' };
+    }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'เชื่อมต่อคลาวด์ไม่สำเร็จ' };
+  }
+}
 }
 
 export async function flushPendingSyncQueue(): Promise<void> {
@@ -761,11 +787,14 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
 }
 
 export const APPS_SCRIPT_V2_CODE = `// ============================================================
-// Google Apps Script (v2) — รองรับชีต "ถังขยะ" และระบบหลังบ้านครบชุด
+// Google Apps Script (v3) — รองรับชีต "ถังขยะ", ระบบหลังบ้าน และ AI ตรวจใบงาน (Gemini)
 // วิธีติดตั้ง:
 // 1. เปิด Google Sheet ของคุณ > ส่วนขยาย (Extensions) > Apps Script
 // 2. วางโค้ดนี้แทนที่โค้ดเดิมทั้งหมด แล้วกดบันทึก (Ctrl+S)
-// 3. กด "ทำให้ใช้งานได้" (Deploy) > "จัดการการทำให้ใช้งานได้" > กดไอคอนดินสอ > เลือก "เวอร์ชันใหม่" > กด Deploy
+// 3. (เปิดใช้ AI) ไปที่ Project Settings (รูปฟันเฟือง) > Script Properties > กด Add script property
+//    - Property: GEMINI_API_KEY   |  Value: (วางคีย์จาก https://aistudio.google.com/apikey)
+//    - (ไม่บังคับ) GEMINI_MODEL  |  Value: gemini-3.5-flash-lite
+// 4. กด "ทำให้ใช้งานได้" (Deploy) > "จัดการการทำให้ใช้งานได้" > ไอคอนดินสอ > "เวอร์ชันใหม่" > Deploy
 // ============================================================
 
 var MAIN_SHEET_INDEX = 0;
@@ -835,11 +864,98 @@ function doGet(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function handleAiGradeAssignment_(data) {
+  var props = PropertiesService.getScriptProperties();
+  var apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return { ok: false, errorCode: 'NO_API_KEY', error: 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY ใน Script Properties' };
+  }
+
+  var model = props.getProperty('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
+
+  var timingText = data.submissionTiming === 'late'
+    ? 'ส่งงานย้อนหลัง (เกณฑ์คะแนน 5-7 คะแนน แต่หากตอบไม่ถูกต้องหรือไม่ครบให้หักตามจริงต่ำกว่า 5 ได้)'
+    : 'ส่งตามกำหนด/ในคาบเรียน (เกณฑ์คะแนน 7-10 คะแนน หากถูกต้องครบถ้วน; แต่หากตอบไม่ถูกต้องหรือไม่ตรงคำถามให้คิดคะแนนตามจริง 0-6 คะแนน)';
+
+  var prompt = [
+    'คุณคือคุณครูผู้ตรวจใบงานรายวิชาของศูนย์การเรียนชุมชน (สกร.) ระดับมัธยมศึกษา',
+    'กรุณาตรวจคำตอบใบงานของนักศึกษาโดยวิเคราะห์ความถูกต้อง ความเข้าใจ และคีย์เวิร์ดสำคัญ (รวมถึงคำที่มีความหมายเหมือนกันแม้สะกดผิดเล็กน้อย)',
+    '',
+    'วิชา: ' + (data.lessonTitle || '') + ' (' + (data.session || '') + ')',
+    'สถานะการส่ง: ' + timingText,
+    '',
+    'รายการคำถาม คีย์เวิร์ดเฉลย และคำตอบของนักศึกษา:',
+    JSON.stringify(data.tasks || [], null, 2),
+    '',
+    'กติกาการให้คะแนน (เต็มรวม 10 คะแนน คะแนนรายข้อย่อยรวมกันได้เต็ม 10):',
+    '1. ตรวจจับคำตอบมั่ว พิมพ์ซ้ำ หรือไม่ตอบ -> ให้ 0 ถึง 2 คะแนน',
+    '2. ถ้าตอบถูกและครอบคลุมคีย์เวิร์ด -> หากส่งตามกำหนดให้ 7-10 คะแนน; หากส่งย้อนหลังให้ 5-7 คะแนน (ห้ามเกิน 7)',
+    '3. เขียน feedback ภาษาไทยสุภาพ กระชับ ให้กำลังใจ และบอกจุดที่ควรเพิ่มเติมถ้ายังมีจุดขาด'
+  ].join('\\n');
+
+  var bodyPayload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          score: { type: 'NUMBER' },
+          matchedKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
+          missingKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
+          feedback: { type: 'STRING' },
+          confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+          perTask: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                taskIndex: { type: 'INTEGER' },
+                score: { type: 'NUMBER' },
+                maxScore: { type: 'NUMBER' },
+                matchedKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
+                missingKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
+                comment: { type: 'STRING' }
+              }
+            }
+          }
+        },
+        required: ['score', 'matchedKeywords', 'missingKeywords', 'feedback', 'confidence']
+      }
+    }
+  };
+
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(bodyPayload),
+    muteHttpExceptions: true
+  });
+
+  var code = res.getResponseCode();
+  var text = res.getContentText();
+  if (code < 200 || code >= 300) {
+    return { ok: false, errorCode: 'GEMINI_HTTP_' + code, error: text };
+  }
+
+  var parsed = JSON.parse(text);
+  var rawOut = parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts && parsed.candidates[0].content.parts[0] && parsed.candidates[0].content.parts[0].text;
+  var resultObj = JSON.parse(rawOut);
+  return { ok: true, mode: 'ai-hybrid', result: resultObj };
+}
+
 function doPost(e) {
   try {
     var payload = JSON.parse(e.postData.contents);
     var action = payload.action || 'save';
     var data = payload.data || {};
+
+    if (action === 'aiGradeAssignment') {
+      var aiOut = handleAiGradeAssignment_(data);
+      return ContentService.createTextOutput(JSON.stringify(aiOut))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
 
     if (action === 'moveToTrash') {
       var rec = data.record || data;
