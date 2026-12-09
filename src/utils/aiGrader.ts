@@ -1,0 +1,364 @@
+import { getLessonAssignmentRubrics } from '../data/assignmentRubricsData';
+import type {
+  AiGradeResult,
+  AssignmentRubricItem,
+  Lesson,
+  PerTaskGradeResult,
+  StudentRecord,
+} from '../types/classroom';
+import { postCloudPayloadWithResponse } from './cloudSync';
+
+const THAI_MONTH_MAP: Record<string, number> = {
+  'ม.ค.': 1,
+  'มกราคม': 1,
+  'ก.พ.': 2,
+  'กุมภาพันธ์': 2,
+  'มี.ค.': 3,
+  'มีนาคม': 3,
+  'เม.ย.': 4,
+  'เมษายน': 4,
+  'พ.ค.': 5,
+  'พฤษภาคม': 5,
+  'มิ.ย.': 6,
+  'มิถุนายน': 6,
+  'ก.ค.': 7,
+  'กรกฎาคม': 7,
+  'ส.ค.': 8,
+  'สิงหาคม': 8,
+  'ก.ย.': 9,
+  'กันยายน': 9,
+  'ต.ค.': 10,
+  'ตุลาคม': 10,
+  'พ.ย.': 11,
+  'พฤศจิกายน': 11,
+  'ธ.ค.': 12,
+  'ธันวาคม': 12,
+};
+
+function toGregorianDate(day: number, month: number, rawYear: number): Date | null {
+  if (!day || !month || !rawYear) return null;
+  const year = rawYear > 2400 ? rawYear - 543 : rawYear;
+  const d = new Date(year, month - 1, day, 23, 59, 59);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function parseThaiOrIsoDate(text: string): Date | null {
+  const s = String(text || '').trim();
+  if (!s) return null;
+
+  // ISO format: YYYY-MM-DD
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    return toGregorianDate(Number(isoMatch[3]), Number(isoMatch[2]), Number(isoMatch[1]));
+  }
+
+  // Numeric Thai/Locale date: DD/MM/YYYY or D/M/YYYY
+  const slashMatch = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (slashMatch) {
+    return toGregorianDate(Number(slashMatch[1]), Number(slashMatch[2]), Number(slashMatch[3]));
+  }
+
+  // Thai month text: "1 พ.ย.2569" or "15 พ.ย. 2569"
+  for (const [mName, mNum] of Object.entries(THAI_MONTH_MAP)) {
+    const escaped = mName.replace(/\./g, '\\.');
+    const regex = new RegExp(`(\\d{1,2})\\s*${escaped}\\s*(\\d{4})`);
+    const hit = s.match(regex);
+    if (hit) {
+      return toGregorianDate(Number(hit[1]), mNum, Number(hit[2]));
+    }
+  }
+
+  return null;
+}
+
+export function detectSubmissionTiming(
+  lesson: Lesson,
+  attendedAt?: string
+): 'on-time' | 'late' | 'unknown' {
+  const dueRef = lesson.dueDate
+    ? parseThaiOrIsoDate(lesson.dueDate)
+    : parseThaiOrIsoDate(lesson.session);
+
+  if (!dueRef) return 'unknown';
+
+  const submittedDate = attendedAt ? parseThaiOrIsoDate(attendedAt) : new Date();
+  if (!submittedDate) return 'unknown';
+
+  // ให้เวลาอนุโลมถึงสิ้นวันถัดจากวันที่เรียน (+1 วัน) ถือว่าส่งในกำหนด
+  const deadline = new Date(dueRef.getTime() + 24 * 60 * 60 * 1000);
+  return submittedDate.getTime() <= deadline.getTime() ? 'on-time' : 'late';
+}
+
+export function extractStudentAnswersMap(record: StudentRecord): Record<number, string> {
+  let raw: unknown = record.assignmentAnswers ?? record.assignmentanswers ?? {};
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+  }
+  const result: Record<number, string> = {};
+  if (typeof raw === 'object' && raw !== null) {
+    Object.entries(raw as Record<string, unknown>).forEach(([k, v]) => {
+      const idx = Number(k);
+      if (!isNaN(idx)) {
+        result[idx] = String(v ?? '').trim();
+      }
+    });
+  } else if (typeof raw === 'string' && raw.trim()) {
+    result[0] = raw.trim();
+  }
+  return result;
+}
+
+function normalizeThaiForMatch(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLowEffortOrSpamAnswer(answer: string): boolean {
+  const clean = answer.replace(/\s+/g, '');
+  if (clean.length < 8) return true;
+  if (/^(.)\1{4,}$/.test(clean)) return true;
+  const spamPhrases = ['ไม่รู้', 'ไม่ทราบ', 'ไม่มี', 'จำไม่ได้', 'ขี้เกียจ', 'asdf', 'test', '...'];
+  if (spamPhrases.some((p) => clean.toLowerCase() === p)) return true;
+  return false;
+}
+
+function matchKeywordGroup(answerNorm: string, keywordGroup: string): boolean {
+  const variants = keywordGroup
+    .split('/')
+    .map((v) => normalizeThaiForMatch(v))
+    .filter(Boolean);
+  return variants.some((v) => answerNorm.includes(v));
+}
+
+export function gradeWithKeywordsLocal(
+  lesson: Lesson,
+  record: StudentRecord
+): AiGradeResult {
+  const tasks = lesson.assignmentTasks || [];
+  const rubrics: AssignmentRubricItem[] = getLessonAssignmentRubrics(lesson);
+  const answersMap = extractStudentAnswersMap(record);
+  const timing = detectSubmissionTiming(lesson, record.attendedAt || record.attendedat);
+
+  const perTask: PerTaskGradeResult[] = [];
+  const allMatched: string[] = [];
+  const allMissing: string[] = [];
+
+  const taskMax = tasks.length > 0 ? Number((10 / tasks.length).toFixed(2)) : 10;
+  let totalRaw = 0;
+
+  tasks.forEach((_, idx) => {
+    const ans = String(answersMap[idx] || '').trim();
+    const ansNorm = normalizeThaiForMatch(ans);
+    const rubric = rubrics[idx] || { keywords: [], guide: '' };
+    const keywords = rubric.keywords || [];
+
+    if (!ans) {
+      perTask.push({
+        taskIndex: idx,
+        score: 0,
+        maxScore: taskMax,
+        matchedKeywords: [],
+        missingKeywords: keywords,
+        comment: 'ยังไม่ได้ตอบข้อนี้',
+      });
+      allMissing.push(...keywords);
+      return;
+    }
+
+    if (isLowEffortOrSpamAnswer(ans)) {
+      const lowScore = Number((taskMax * 0.2).toFixed(2));
+      totalRaw += lowScore;
+      perTask.push({
+        taskIndex: idx,
+        score: lowScore,
+        maxScore: taskMax,
+        matchedKeywords: [],
+        missingKeywords: keywords,
+        comment: 'คำตอบสั้นเกินไปหรือยังไม่ตรงประเด็น ควรอธิบายเพิ่มเติม',
+      });
+      allMissing.push(...keywords);
+      return;
+    }
+
+    if (keywords.length === 0) {
+      const lengthFactor = ans.length >= 60 ? 0.9 : ans.length >= 25 ? 0.78 : 0.65;
+      const sc = Number((taskMax * lengthFactor).toFixed(2));
+      totalRaw += sc;
+      perTask.push({
+        taskIndex: idx,
+        score: sc,
+        maxScore: taskMax,
+        matchedKeywords: [],
+        missingKeywords: [],
+        comment: ans.length >= 40 ? 'ตอบได้ครบถ้วนดี' : 'ควรขยายความรายละเอียดเพิ่มเติม',
+      });
+      return;
+    }
+
+    const matched: string[] = [];
+    const missing: string[] = [];
+    keywords.forEach((kw) => {
+      if (matchKeywordGroup(ansNorm, kw)) {
+        matched.push(kw.split('/')[0]);
+      } else {
+        missing.push(kw.split('/')[0]);
+      }
+    });
+
+    allMatched.push(...matched);
+    allMissing.push(...missing);
+
+    const ratio = matched.length / keywords.length;
+    let scoreRatio = 0;
+    if (ratio >= 0.8) scoreRatio = 1.0;
+    else if (ratio >= 0.6) scoreRatio = 0.88;
+    else if (ratio >= 0.4) scoreRatio = 0.72;
+    else if (ratio > 0) scoreRatio = 0.52;
+    else scoreRatio = ans.length >= 50 ? 0.45 : 0.25;
+
+    const sc = Number((taskMax * scoreRatio).toFixed(2));
+    totalRaw += sc;
+
+    perTask.push({
+      taskIndex: idx,
+      score: sc,
+      maxScore: taskMax,
+      matchedKeywords: matched,
+      missingKeywords: missing,
+      comment:
+        missing.length === 0
+          ? 'ตอบตรงประเด็นครบถ้วน'
+          : matched.length > 0
+            ? `ได้ใจความหลักแล้ว (เสริมเพิ่มเติมเรื่อง: ${missing.slice(0, 2).join(', ')})`
+            : 'ยังไม่พบคำสำคัญตามบทเรียน ควรทบทวนเนื้อหาเพิ่มเติม',
+    });
+  });
+
+  // ปัดคะแนนเป็นทีละ 0.5 (เช่น 7, 7.5, 8, 8.5, 9, 10)
+  let finalScore = Math.round(Math.min(10, Math.max(0, totalRaw)) * 2) / 2;
+
+  // ปรับตามเกณฑ์ส่งในคาบ (7-10 หรือตามจริงถ้าไม่ถูก) vs ส่งย้อนหลัง (5-7)
+  if (timing === 'late') {
+    if (finalScore > 7) finalScore = 7;
+    else if (finalScore >= 4.5 && finalScore < 5) finalScore = 5;
+  }
+
+  const uniqueMatched = Array.from(new Set(allMatched));
+  const uniqueMissing = Array.from(new Set(allMissing));
+
+  let feedback = '';
+  if (finalScore >= 8.5) {
+    feedback = 'ดีมาก! ตอบคำถามได้ครอบคลุมประเด็นสำคัญของบทเรียนครบถ้วน';
+  } else if (finalScore >= 7) {
+    feedback =
+      uniqueMissing.length > 0
+        ? `ทำได้ดี ตรงตามเกณฑ์ (หากเสริมประเด็น ${uniqueMissing.slice(0, 2).join(', ')} จะสมบูรณ์ยิ่งขึ้น)`
+        : 'ตอบได้ตรงประเด็นตามเกณฑ์ที่กำหนด';
+  } else if (finalScore >= 5) {
+    feedback =
+      timing === 'late'
+        ? `ส่งงานย้อนหลัง (เกณฑ์คะแนน 5-7) เนื้อหาพอใช้ ควรเพิ่มเติมเรื่อง ${uniqueMissing.slice(0, 2).join(', ') || 'รายละเอียดให้ครบทุกข้อ'}`
+        : `พอใช้ ยังขาดประเด็นสำคัญบางส่วน (${uniqueMissing.slice(0, 3).join(', ') || 'ควรอธิบายให้ละเอียดขึ้น'})`;
+  } else {
+    feedback = 'คำตอบยังไม่ถูกต้องหรือสั้นเกินไป กรุณาทบทวนอินโฟกราฟิกแล้วตอบให้ครบทุกประเด็นครับ';
+  }
+
+  const confidence: 'high' | 'medium' | 'low' =
+    allMatched.length + allMissing.length === 0
+      ? 'low'
+      : finalScore >= 8 || finalScore <= 3
+        ? 'high'
+        : 'medium';
+
+  return {
+    score: finalScore,
+    maxScore: 10,
+    mode: 'keyword-only',
+    submissionTiming: timing,
+    matchedKeywords: uniqueMatched,
+    missingKeywords: uniqueMissing,
+    feedback,
+    confidence,
+    perTask,
+  };
+}
+
+interface CloudAiApiResponse {
+  ok?: boolean;
+  mode?: string;
+  errorCode?: string;
+  error?: string;
+  result?: {
+    score: number;
+    matchedKeywords: string[];
+    missingKeywords: string[];
+    feedback: string;
+    confidence: 'high' | 'medium' | 'low';
+    perTask?: PerTaskGradeResult[];
+  };
+}
+
+export async function evaluateAssignmentWithAi(
+  lesson: Lesson,
+  record: StudentRecord
+): Promise<AiGradeResult> {
+  const localBaseline = gradeWithKeywordsLocal(lesson, record);
+  const tasks = lesson.assignmentTasks || [];
+  const rubrics = getLessonAssignmentRubrics(lesson);
+  const answersMap = extractStudentAnswersMap(record);
+
+  const payload = {
+    lessonId: lesson.id,
+    lessonTitle: `${lesson.code} ${lesson.title}`,
+    session: lesson.session,
+    submissionTiming: localBaseline.submissionTiming,
+    tasks: tasks.map((t, idx) => ({
+      taskIndex: idx,
+      question: t,
+      keywords: (rubrics[idx] && rubrics[idx].keywords) || [],
+      guide: (rubrics[idx] && rubrics[idx].guide) || '',
+      studentAnswer: answersMap[idx] || '',
+    })),
+  };
+
+  const cloudRes = await postCloudPayloadWithResponse<CloudAiApiResponse>('aiGradeAssignment', payload);
+
+  if (cloudRes.ok && cloudRes.data?.ok && cloudRes.data.result) {
+    const r = cloudRes.data.result;
+    let aiScore = Math.round(Math.min(10, Math.max(0, Number(r.score) || 0)) * 2) / 2;
+    if (localBaseline.submissionTiming === 'late' && aiScore > 7) {
+      aiScore = 7;
+    }
+
+    return {
+      score: aiScore,
+      maxScore: 10,
+      mode: 'ai-hybrid',
+      submissionTiming: localBaseline.submissionTiming,
+      matchedKeywords: Array.isArray(r.matchedKeywords) ? r.matchedKeywords : localBaseline.matchedKeywords,
+      missingKeywords: Array.isArray(r.missingKeywords) ? r.missingKeywords : localBaseline.missingKeywords,
+      feedback: String(r.feedback || localBaseline.feedback),
+      confidence: r.confidence || 'high',
+      perTask:
+        Array.isArray(r.perTask) && r.perTask.length > 0 ? r.perTask : localBaseline.perTask,
+    };
+  }
+
+  let fallbackNote = 'ใช้ระบบวิเคราะห์คีย์เวิร์ดอัตโนมัติ (ยังไม่ได้เชื่อมต่อ Gemini API Key บน Apps Script)';
+  if (cloudRes.data?.errorCode === 'NO_API_KEY') {
+    fallbackNote = 'ใช้ระบบคีย์เวิร์ดอัตโนมัติ (กรุณาเพิ่ม GEMINI_API_KEY ใน Apps Script เพื่อเปิดโหมด AI เต็มรูปแบบ)';
+  } else if (cloudRes.error) {
+    fallbackNote = `ใช้ระบบคีย์เวิร์ดอัตโนมัติ (${cloudRes.error})`;
+  }
+
+  return {
+    ...localBaseline,
+    note: fallbackNote,
+  };
+}
