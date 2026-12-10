@@ -308,7 +308,6 @@ export function buildMergedCourses(
       seenIds.add(orig.id);
     });
 
-    // Append custom/moved lessons for this level
     Object.values(overrides).forEach((ov) => {
       if (ov && ov.level === level && ov.lesson && !deletedSet.has(ov.lesson.id) && !seenIds.has(ov.lesson.id)) {
         out.push({ ...ov.lesson });
@@ -372,7 +371,9 @@ async function postCloudPayload(action: string, data: unknown): Promise<boolean>
     console.error('ส่งข้อมูลล้มเหลว:', err);
     return false;
   }
-  export async function postCloudPayloadWithResponse<T = unknown>(
+}
+
+export async function postCloudPayloadWithResponse<T = unknown>(
   action: string,
   data: unknown
 ): Promise<{ ok: boolean; data?: T; error?: string }> {
@@ -396,7 +397,6 @@ async function postCloudPayload(action: string, data: unknown): Promise<boolean>
   } catch (err) {
     return { ok: false, error: (err as Error).message || 'เชื่อมต่อคลาวด์ไม่สำเร็จ' };
   }
-}
 }
 
 export async function flushPendingSyncQueue(): Promise<void> {
@@ -422,7 +422,7 @@ export async function syncToCloud(recordData: StudentRecord): Promise<void> {
   }
 }
 
-// ---------- Cloud Trash Helpers (Dual-mode: Immediate v1 registry + v2 Google Sheet 'ถังขยะ') ----------
+// ---------- Cloud Trash Helpers ----------
 
 export async function syncTrashStateToCloud(
   trashList: TrashedRecord[],
@@ -430,7 +430,6 @@ export async function syncTrashStateToCloud(
 ): Promise<void> {
   saveCachedTrash(trashList);
 
-  // 1) Save cloud trash registry row via standard 'save' so EVERY device sees deleted/restored state immediately!
   const registryRecord: StudentRecord = {
     stdId: '__SYSTEM_TRASH__',
     stdName: 'ระบบถังขยะกู้คืนข้อมูล',
@@ -457,7 +456,6 @@ export async function syncTrashStateToCloud(
 
   await syncToCloud(registryRecord);
 
-  // 2) Also emit dedicated v2 action for upgraded Google Apps Script (moves rows physically to 'ถังขยะ' sheet tab)
   if (actionMeta) {
     const actionName =
       actionMeta.type === 'move'
@@ -723,7 +721,6 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
       }
     });
 
-    // Combine Trash: if v2 sheet exists, merge v2 physical trash sheet items with registry
     const finalTrashMap = new Map<string, TrashedRecord>();
     if (hasV2SheetTrash) {
       v2TrashItems.forEach((t) => finalTrashMap.set(t.trashKey, t));
@@ -733,7 +730,6 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
     const finalTrash = Array.from(finalTrashMap.values());
     const trashedKeySet = new Set(finalTrash.map((t) => t.trashKey));
 
-    // Exclude trashed records from active records across all devices
     let cleanedRecords = [...Array.from(mergedMap.values()), ...extraRows].filter(
       (rec) => !trashedKeySet.has(getRecordTrashKey(rec))
     );
