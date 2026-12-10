@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getLessonAssignmentRubrics } from '../data/assignmentRubricsData';
 import {
   getLessonMatchingPairs,
   isFlipGameLesson,
@@ -14,6 +15,7 @@ import type {
   MatchingPair,
   QuizQuestion,
 } from '../types/classroom';
+import { APPS_SCRIPT_V2_CODE } from '../utils/cloudSync';
 
 interface TeacherCmsModalProps {
   isOpen: boolean;
@@ -41,12 +43,11 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
   const [selectedLessonId, setSelectedLessonId] = useState<string>('mt1_s1');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>('');
+  const [copiedScript, setCopiedScript] = useState(false);
 
-  // Editable draft of the currently selected lesson
   const [draftLesson, setDraftLesson] = useState<Lesson | null>(null);
   const [draftLevel, setDraftLevel] = useState<CourseLevel>('m-ton');
 
-  // New session / course form
   const [showAddForm, setShowAddForm] = useState(false);
   const [newLvl, setNewLvl] = useState<CourseLevel>('m-ton');
   const [newCode, setNewCode] = useState('');
@@ -54,19 +55,16 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
   const [newSession, setNewSession] = useState('');
   const [newLocked, setNewLocked] = useState(false);
 
-  // Legacy code importer state
   const [codeSnippet, setCodeSnippet] = useState('');
   const [parsedPreview, setParsedPreview] = useState<ParsedCodeImport | null>(null);
   const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
 
-  // Global settings draft
   const [settingsDraft, setSettingsDraft] = useState<CmsSettings>(cmsSettings);
 
   useEffect(() => {
     setSettingsDraft(cmsSettings);
   }, [cmsSettings, isOpen]);
 
-  // Keep draftLesson synced when selectedLessonId changes
   useEffect(() => {
     let found: Lesson | undefined;
     let foundLvl: CourseLevel = 'm-ton';
@@ -102,7 +100,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
     ...(courses['m-ปลาย'] || []).map((l) => ({ level: 'm-ปลาย' as CourseLevel, lesson: l })),
   ];
 
-  // Group courses for Lock manager
   const levelLessons = courses[selectedLevel] || [];
   const groupedCourses: Record<string, { code: string; title: string; sessions: Lesson[] }> = {};
   levelLessons.forEach((l) => {
@@ -226,7 +223,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
     showToast('บันทึกการตั้งค่าหน้าเว็บลงฐานข้อมูลกลางเรียบร้อย (ทุกเครื่องอัปเดตตรงกัน)');
   };
 
-  // Helpers to edit draft pages / tasks / questions / matching
   const updatePage = (idx: number, patch: Partial<LessonPage>) => {
     if (!draftLesson) return;
     const pages = [...(draftLesson.pages || [])];
@@ -315,7 +311,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
             className={`cms-tab-btn ${activeTab === 'content' ? 'active' : ''}`}
             onClick={() => setActiveTab('content')}
           >
-            <i className="fa-solid fa-book-open"></i> 2. แก้ไขเนื้อหา / ใบงาน / เกม
+            <i className="fa-solid fa-book-open"></i> 2. แก้ไขเนื้อหา / ใบงาน / คีย์เวิร์ด AI
           </button>
           <button
             type="button"
@@ -329,7 +325,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
             className={`cms-tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveTab('settings')}
           >
-            <i className="fa-solid fa-bullhorn"></i> 4. ข่าวสาร / ป๊อปอัป กพช. / อื่นๆ
+            <i className="fa-solid fa-robot"></i> 4. ข่าวสาร / ป๊อปอัป / ตั้งค่า AI
           </button>
         </div>
 
@@ -527,7 +523,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                             setActiveTab('content');
                           }}
                         >
-                          <i className="fa-solid fa-pen"></i> แก้เนื้อหา
+                          <i className="fa-solid fa-pen"></i> แก้เนื้อหา/คีย์เวิร์ด
                         </button>
                         <button
                           type="button"
@@ -562,7 +558,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 2: EDIT CONTENT, INFOGRAPHICS, ASSIGNMENT TASKS, GAME */}
+        {/* TAB 2: EDIT CONTENT, INFOGRAPHICS, ASSIGNMENT TASKS + AI KEYWORDS, GAME */}
         {activeTab === 'content' && draftLesson && (
           <div>
             <div className="input-group">
@@ -606,6 +602,14 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                     type="text"
                     value={draftLesson.session}
                     onChange={(e) => setDraftLesson({ ...draftLesson, session: e.target.value })}
+                  />
+                </div>
+                <div className="input-group" style={{ marginBottom: 0 }}>
+                  <label>กำหนดส่งตรงเวลา (เว้นว่าง = ใช้วันที่ในชื่อครั้ง)</label>
+                  <input
+                    type="date"
+                    value={draftLesson.dueDate || ''}
+                    onChange={(e) => setDraftLesson({ ...draftLesson, dueDate: e.target.value })}
                   />
                 </div>
                 <div className="input-group" style={{ marginBottom: 0 }}>
@@ -703,64 +707,132 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               ))}
             </div>
 
-            {/* Assignment Tasks Editor */}
+            {/* Assignment Tasks & AI Keywords Editor */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h4 style={{ fontSize: '0.94rem', color: 'var(--pastel-purple)' }}>
-                  โจทย์ใบงาน ({draftLesson.assignmentTasks.length} ข้อ)
+                  โจทย์ใบงาน &amp; คีย์เวิร์ดเฉลยสำหรับ AI ({draftLesson.assignmentTasks.length} ข้อ)
                 </h4>
                 <button
                   type="button"
                   className="btn btn-xs"
-                  onClick={() =>
+                  onClick={() => {
+                    const currentRubrics = getLessonAssignmentRubrics(draftLesson);
                     setDraftLesson({
                       ...draftLesson,
                       assignmentTasks: [
                         ...draftLesson.assignmentTasks,
                         `ข้อ ${draftLesson.assignmentTasks.length + 1}: `,
                       ],
-                    })
-                  }
+                      assignmentRubrics: [...currentRubrics, { keywords: [], guide: '' }],
+                    });
+                  }}
                 >
                   <i className="fa-solid fa-plus"></i> เพิ่มข้อใบงาน
                 </button>
               </div>
-              {draftLesson.assignmentTasks.map((task, idx) => (
-                <div key={idx} style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '8px' }}>
-                  <textarea
-                    rows={2}
+              {draftLesson.assignmentTasks.map((task, idx) => {
+                const rubrics = getLessonAssignmentRubrics(draftLesson);
+                const curRubric = rubrics[idx] || { keywords: [], guide: '' };
+                const updateRubric = (patch: { keywords?: string[]; guide?: string }) => {
+                  const nextRubrics = [...rubrics];
+                  while (nextRubrics.length <= idx) {
+                    nextRubrics.push({ keywords: [], guide: '' });
+                  }
+                  nextRubrics[idx] = { ...nextRubrics[idx], ...patch };
+                  setDraftLesson({ ...draftLesson, assignmentRubrics: nextRubrics });
+                };
+
+                return (
+                  <div
+                    key={idx}
                     style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-soft)',
-                      fontSize: '0.88rem',
                       background: 'white',
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      marginBottom: '10px',
                     }}
-                    value={task}
-                    onChange={(e) => {
-                      const next = [...draftLesson.assignmentTasks];
-                      next[idx] = e.target.value;
-                      setDraftLesson({ ...draftLesson, assignmentTasks: next });
-                    }}
-                  />
-                  {draftLesson.assignmentTasks.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn btn-xs"
-                      style={{ background: 'var(--danger)', marginTop: '4px' }}
-                      onClick={() =>
-                        setDraftLesson({
-                          ...draftLesson,
-                          assignmentTasks: draftLesson.assignmentTasks.filter((_, i) => i !== idx),
-                        })
-                      }
+                  >
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '8px' }}>
+                      <textarea
+                        rows={2}
+                        style={{
+                          flex: 1,
+                          padding: '8px 10px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--border-soft)',
+                          fontSize: '0.88rem',
+                          background: 'white',
+                        }}
+                        value={task}
+                        onChange={(e) => {
+                          const next = [...draftLesson.assignmentTasks];
+                          next[idx] = e.target.value;
+                          setDraftLesson({ ...draftLesson, assignmentTasks: next });
+                        }}
+                      />
+                      {draftLesson.assignmentTasks.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ background: 'var(--danger)', marginTop: '4px' }}
+                          onClick={() =>
+                            setDraftLesson({
+                              ...draftLesson,
+                              assignmentTasks: draftLesson.assignmentTasks.filter((_, i) => i !== idx),
+                              assignmentRubrics: rubrics.filter((_, i) => i !== idx),
+                            })
+                          }
+                        >
+                          <i className="fa-solid fa-trash"></i>
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr',
+                        gap: '8px',
+                        background: '#FAF5FF',
+                        padding: '10px',
+                        borderRadius: '10px',
+                      }}
                     >
-                      <i className="fa-solid fa-trash"></i>
-                    </button>
-                  )}
-                </div>
-              ))}
+                      <div className="input-group" style={{ marginBottom: 0 }}>
+                        <label style={{ fontSize: '0.78rem', color: 'var(--pastel-purple)' }}>
+                          <i className="fa-solid fa-wand-magic-sparkles"></i> คีย์เวิร์ดเฉลยสำหรับ AI (คั่นด้วยลูกน้ำ , และใช้ / แทนคำพ้องความหมาย)
+                        </label>
+                        <input
+                          type="text"
+                          value={(curRubric.keywords || []).join(', ')}
+                          placeholder="เช่น อินเทอร์เน็ต/ออนไลน์, 24 ชั่วโมง/ตลอดเวลา, ลดต้นทุน"
+                          onChange={(e) =>
+                            updateRubric({
+                              keywords: e.target.value
+                                .split(',')
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="input-group" style={{ marginBottom: 0 }}>
+                        <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          แนวคำตอบ / เกณฑ์ให้คะแนนเพิ่มเติมสำหรับ AI
+                        </label>
+                        <input
+                          type="text"
+                          value={curRubric.guide || ''}
+                          placeholder="อธิบายแนวทางคำตอบที่ถูกต้องของข้อนี้..."
+                          onChange={(e) => updateRubric({ guide: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Game Mode & Matching Pairs Editor */}
@@ -850,7 +922,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               onClick={handleSaveDraftLesson}
             >
               <i className="fa-solid fa-cloud-arrow-up"></i>{' '}
-              {savingId === draftLesson.id ? 'กำลังบันทึกลงฐานข้อมูลกลาง...' : 'บันทึกเนื้อหา ใบงาน และเกมลงฐานข้อมูลกลาง'}
+              {savingId === draftLesson.id ? 'กำลังบันทึกลงฐานข้อมูลกลาง...' : 'บันทึกเนื้อหา ใบงาน คีย์เวิร์ด และเกมลงฐานข้อมูลกลาง'}
             </button>
           </div>
         )}
@@ -872,7 +944,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               </select>
             </div>
 
-            {/* Paste legacy p(...) / q(...) code directly in web UI */}
             <div className="cms-subcard" style={{ background: '#FAF5FF', borderColor: 'var(--border-soft)' }}>
               <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)', marginBottom: '6px' }}>
                 <i className="fa-solid fa-code"></i> เพิ่มเนื้อหา / ข้อสอบด้วยการวางโค้ดรูปแบบเดิม (p / q) ในหน้าเว็บได้เลย
@@ -955,7 +1026,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               )}
             </div>
 
-            {/* Visual Quiz Editor */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
               <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)' }}>
                 แก้ไขข้อสอบรายข้อ ({draftLesson.questions.length} ข้อ)
@@ -1048,7 +1118,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 4: GLOBAL SITE SETTINGS (NEWS BOARD, KPC POPUP, READ TIMER) */}
+        {/* TAB 4: GLOBAL SITE SETTINGS + AI SETUP */}
         {activeTab === 'settings' && (
           <div>
             <div className="cms-subcard">
@@ -1083,7 +1153,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
 
             <div className="cms-subcard">
               <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)', marginBottom: '10px' }}>
-                <i className="fa-solid fa-bell"></i> ป๊อปอัปแจ้งเตือนเมื่อเข้าเว็บไซต์ (เช่น แจ้งเตือน กพช.) &amp; ตั้งเวลาอ่าน
+                <i className="fa-solid fa-bell"></i> ป๊อปอัปแจ้งเตือนเมื่อเข้าเว็บไซต์ &amp; ตั้งเวลาอ่าน
               </h4>
               <div className="input-group">
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
@@ -1127,6 +1197,64 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                     })
                   }
                 />
+              </div>
+            </div>
+
+            <div className="cms-subcard" style={{ background: '#FAF5FF', borderColor: 'var(--border-soft)' }}>
+              <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)', marginBottom: '8px' }}>
+                <i className="fa-solid fa-robot"></i> ระบบช่วยตรวจใบงานด้วย AI (Gemini + คีย์เวิร์ด)
+              </h4>
+              <div className="input-group" style={{ marginBottom: '10px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settingsDraft.aiAutoGradeOnSubmit)}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, aiAutoGradeOnSubmit: e.target.checked })
+                    }
+                  />
+                  <span>
+                    เปิดให้ AI ตรวจและให้คะแนนอัตโนมัติทันทีเมื่อนักศึกษากดส่งใบงาน (เฉพาะงานที่ AI มั่นใจสูงเท่านั้น)
+                  </span>
+                </label>
+                <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
+                  หากปิดไว้ ระบบจะเก็บเป็น &ldquo;รอตรวจ&rdquo; แล้วให้คุณครูกดปุ่มให้ AI ช่วยตรวจในหน้าตรวจงานก่อนยืนยันบันทึก
+                </small>
+              </div>
+
+              <div
+                style={{
+                  fontSize: '0.8rem',
+                  color: 'var(--text-body)',
+                  lineHeight: 1.65,
+                  background: 'white',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <strong>วิธีเปิดใช้ Gemini AI บน Google Apps Script (มี Free Tier ให้ใช้งาน):</strong>
+                <br />1. คัดลอกโค้ด Apps Script v3 ด้านล่างไปวางแทนที่ของเดิมใน Google Sheet &gt; ส่วนขยาย &gt; Apps Script
+                <br />2. ขอรับ API Key ที่ <code>https://aistudio.google.com/apikey</code>
+                <br />3. เปิด Apps Script &gt; ไอคอนฟันเฟือง (Project Settings) &gt; <strong>Script Properties</strong> &gt; กด Add script property ชื่อ <code>GEMINI_API_KEY</code> แล้ววางคีย์ลงไป
+                <br />4. กด Deploy &gt; Manage deployments &gt; แก้ไขเป็น <strong>New version</strong> แล้วกด Deploy
+                <div style={{ marginTop: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(APPS_SCRIPT_V2_CODE);
+                        setCopiedScript(true);
+                        setTimeout(() => setCopiedScript(false), 2500);
+                      } catch {
+                        alert('คัดลอกไม่สำเร็จ กรุณากดคัดลอกจากหน้าต่างถังขยะ');
+                      }
+                    }}
+                  >
+                    <i className="fa-solid fa-copy"></i> {copiedScript ? 'คัดลอกโค้ด Apps Script v3 แล้ว!' : 'คัดลอกโค้ด Apps Script v3'}
+                  </button>
+                </div>
               </div>
             </div>
 
