@@ -3878,7 +3878,6 @@ export default function App() {
                   })()}
                 </div>
 
-                {/* AI Co-Pilot Box */}
                 <div
                   style={{
                     background: '#FAF5FF',
@@ -4946,4 +4945,3 @@ export default function App() {
     </>
   );
 }
-```
