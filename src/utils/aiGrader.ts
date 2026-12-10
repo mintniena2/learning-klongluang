@@ -46,19 +46,16 @@ function parseThaiOrIsoDate(text: string): Date | null {
   const s = String(text || '').trim();
   if (!s) return null;
 
-  // ISO format: YYYY-MM-DD
   const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (isoMatch) {
     return toGregorianDate(Number(isoMatch[3]), Number(isoMatch[2]), Number(isoMatch[1]));
   }
 
-  // Numeric Thai/Locale date: DD/MM/YYYY or D/M/YYYY
   const slashMatch = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (slashMatch) {
     return toGregorianDate(Number(slashMatch[1]), Number(slashMatch[2]), Number(slashMatch[3]));
   }
 
-  // Thai month text: "1 พ.ย.2569" or "15 พ.ย. 2569"
   for (const [mName, mNum] of Object.entries(THAI_MONTH_MAP)) {
     const escaped = mName.replace(/\./g, '\\.');
     const regex = new RegExp(`(\\d{1,2})\\s*${escaped}\\s*(\\d{4})`);
@@ -84,7 +81,6 @@ export function detectSubmissionTiming(
   const submittedDate = attendedAt ? parseThaiOrIsoDate(attendedAt) : new Date();
   if (!submittedDate) return 'unknown';
 
-  // ให้เวลาอนุโลมถึงสิ้นวันถัดจากวันที่เรียน (+1 วัน) ถือว่าส่งในกำหนด
   const deadline = new Date(dueRef.getTime() + 24 * 60 * 60 * 1000);
   return submittedDate.getTime() <= deadline.getTime() ? 'on-time' : 'late';
 }
@@ -240,10 +236,8 @@ export function gradeWithKeywordsLocal(
     });
   });
 
-  // ปัดคะแนนเป็นทีละ 0.5 (เช่น 7, 7.5, 8, 8.5, 9, 10)
   let finalScore = Math.round(Math.min(10, Math.max(0, totalRaw)) * 2) / 2;
 
-  // ปรับตามเกณฑ์ส่งในคาบ (7-10 หรือตามจริงถ้าไม่ถูก) vs ส่งย้อนหลัง (5-7)
   if (timing === 'late') {
     if (finalScore > 7) finalScore = 7;
     else if (finalScore >= 4.5 && finalScore < 5) finalScore = 5;
