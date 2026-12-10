@@ -3,6 +3,7 @@ import { TeacherCmsModal } from './components/TeacherCmsModal';
 import { TrashModal } from './components/TrashModal';
 import { getLessonMatchingPairs, isFlipGameLesson } from './data/coursesData';
 import type {
+  AiGradeResult,
   CmsSettings,
   CourseLevel,
   CoursesByLevel,
@@ -14,6 +15,7 @@ import type {
   TrashedRecord,
   ViewId,
 } from './types/classroom';
+import { evaluateAssignmentWithAi } from './utils/aiGrader';
 import {
   buildMergedCourses,
   calculateSubjectSummary,
@@ -256,7 +258,6 @@ function StudentQuickLookup({
 }
 
 export default function App() {
-  // Boot & Maintenance state
   const [bootResolved, setBootResolved] = useState(false);
   const [maintenance, setMaintenance] = useState<MaintenanceState>(() => getMaintenanceState());
   const [teacherBypass, setTeacherBypass] = useState<boolean>(
@@ -267,7 +268,6 @@ export default function App() {
   const [maintAuthed, setMaintAuthed] = useState(false);
   const [maintBusy, setMaintBusy] = useState(false);
 
-  // Core data synced from cloud
   const [records, setRecords] = useState<StudentRecord[]>(() => loadCachedRecords());
   const [trashItems, setTrashItems] = useState<TrashedRecord[]>(() => loadCachedTrash());
   const [hasV2SheetTrash, setHasV2SheetTrash] = useState(false);
@@ -281,13 +281,11 @@ export default function App() {
     [lessonOverrides, cmsSettings.deletedLessonIds]
   );
 
-  // Navigation & UI dialogs
   const [view, setView] = useState<ViewId>('view-home');
   const [currentLevel, setCurrentLevel] = useState<CourseLevel>('m-ton');
   const [currentLesson, setCurrentLesson] = useState<Lesson | null>(null);
   const [currentStudent, setCurrentStudent] = useState<{ id: string; name: string } | null>(null);
 
-  // Notice / Toast / Confirm / Prompt replacement (no window.alert/confirm)
   const [noticeDialog, setNoticeDialog] = useState<{ title: string; message: string } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [maintPromptOpen, setMaintPromptOpen] = useState(false);
@@ -299,24 +297,20 @@ export default function App() {
     setNoticeDialog({ title, message });
   }, []);
 
-  // Home cover/news fallback & KPC alert
   const [coverFailed, setCoverFailed] = useState(false);
   const [newsImgFailed, setNewsImgFailed] = useState(false);
   const [kpcOpen, setKpcOpen] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
-  // Lesson login form
   const [lessonStdId, setLessonStdId] = useState('');
   const [lessonStdName, setLessonStdName] = useState('');
   const [lessonStartBusy, setLessonStartBusy] = useState(false);
 
-  // Step 1: Reading
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [readTimeLeft, setReadTimeLeft] = useState(10);
   const [readLiked, setReadLiked] = useState(false);
   const readTimerRef = useRef<number | null>(null);
 
-  // Step 2: Matching / Flip Game
   const [matchingCompleted, setMatchingCompleted] = useState(false);
   const [matchingPairs, setMatchingPairs] = useState<MatchingPair[]>([]);
   const [matchingLeftOrder, setMatchingLeftOrder] = useState<MatchingPair[]>([]);
@@ -339,7 +333,6 @@ export default function App() {
   const [flippedCardUids, setFlippedCardUids] = useState<string[]>([]);
   const [flipMismatchUids, setFlipMismatchUids] = useState<string[]>([]);
 
-  // Step 3: Assignment (Anti-Copy-Paste)
   const [assignAnswers, setAssignAnswers] = useState<Record<number, string>>({});
   const [assignSaveBusy, setAssignSaveBusy] = useState(false);
   const [pasteWarningCount, setPasteWarningCount] = useState(0);
@@ -347,11 +340,9 @@ export default function App() {
   const [assignLiked, setAssignLiked] = useState(false);
   const isThaiComposingRef = useRef(false);
 
-  // Step 4: Quiz
   const [quizSelected, setQuizSelected] = useState<Record<number, number>>({});
   const [quizSubmitBusy, setQuizSubmitBusy] = useState(false);
 
-  // Student Score Check
   const [checkStdId, setCheckStdId] = useState('');
   const [checkStdPwd, setCheckStdPwd] = useState('');
   const [checkLoginBusy, setCheckLoginBusy] = useState(false);
@@ -362,7 +353,6 @@ export default function App() {
     termAttScore: number | null;
   } | null>(null);
 
-  // Teacher Login & Dashboard
   const [teacherPwd, setTeacherPwd] = useState('');
   const [filterLevel, setFilterLevel] = useState('all');
   const [filterSession, setFilterSession] = useState('all');
@@ -370,15 +360,21 @@ export default function App() {
   const [teacherSearch, setTeacherSearch] = useState('');
   const [selectedTrashKeys, setSelectedTrashKeys] = useState<string[]>([]);
 
-  // Modals: Grading, Ungraded, Attendance, In-Class, Trash, CMS
   const [gradingRecord, setGradingRecord] = useState<StudentRecord | null>(null);
   const [gradeScoreInput, setGradeScoreInput] = useState('');
   const [gradeFeedbackInput, setGradeFeedbackInput] = useState('');
   const [gradeBusy, setGradeBusy] = useState(false);
+  const [aiGradePreview, setAiGradePreview] = useState<AiGradeResult | null>(null);
+  const [aiGradeBusy, setAiGradeBusy] = useState(false);
 
   const [ungradedOpen, setUngradedOpen] = useState(false);
   const [ungradedLevel, setUngradedLevel] = useState('all');
   const [ungradedCourse, setUngradedCourse] = useState('all');
+  const [batchGradingBusy, setBatchGradingBusy] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState('');
+  const [batchSuggestions, setBatchSuggestions] = useState<
+    Record<string, { record: StudentRecord; ai: AiGradeResult }>
+  >({});
 
   const [attModalOpen, setAttModalOpen] = useState(false);
   const [attStdId, setAttStdId] = useState('');
@@ -410,7 +406,6 @@ export default function App() {
   const [editStdAllSessions, setEditStdAllSessions] = useState(true);
   const [editStdBusy, setEditStdBusy] = useState(false);
 
-  // Sync helper
   const syncFromCloud = useCallback(
     async (showSuccessToast = false) => {
       const res = await fetchAllFromCloud();
@@ -434,7 +429,6 @@ export default function App() {
     [showNotice]
   );
 
-  // Initial boot sequence
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -470,7 +464,6 @@ export default function App() {
     };
   }, [syncFromCloud]);
 
-  // Reset image failure flags when URLs change from CMS
   useEffect(() => {
     setCoverFailed(false);
   }, [cmsSettings.coverImageUrl]);
@@ -495,7 +488,6 @@ export default function App() {
     [matchingCompleted, showNotice]
   );
 
-  // Web Audio tones
   const playGameTone = useCallback(
     (type: 'flip' | 'match' | 'wrong' | 'win') => {
       if (matchingMuted) return;
@@ -562,7 +554,6 @@ export default function App() {
     [matchingMuted]
   );
 
-  // Reading step timer
   const startReadingPage = useCallback(
     (pageIdx: number) => {
       if (readTimerRef.current) {
@@ -590,14 +581,12 @@ export default function App() {
     [cmsSettings.readSecondsPerPage]
   );
 
-  // Cleanup timer on unmount
   useEffect(() => {
     return () => {
       if (readTimerRef.current) window.clearInterval(readTimerRef.current);
     };
   }, []);
 
-  // Select level & lesson
   const openLevel = (lvl: CourseLevel) => {
     setCurrentLevel(lvl);
     navigate('view-lessons');
@@ -616,7 +605,6 @@ export default function App() {
     navigate('view-lesson-login');
   };
 
-  // Start Learning Lesson (validate 6xxxxxxxxx 10 digits!)
   const startLearningLesson = async () => {
     if (!currentLesson) return;
     const idCheck = validateStudentId(lessonStdId);
@@ -690,7 +678,6 @@ export default function App() {
     startReadingPage(0);
   };
 
-  // Step 2: Matching Game setup
   const goToMatchingGameStep = () => {
     if (!currentLesson) return;
     const pairs = getLessonMatchingPairs(currentLesson);
@@ -876,7 +863,6 @@ export default function App() {
     }
   };
 
-  // Step 3: Assignment
   const goToAssignmentStep = () => {
     if (!currentLesson || !currentStudent) return;
     if (!matchingCompleted) {
@@ -927,13 +913,29 @@ export default function App() {
     });
 
     let targetRec: StudentRecord | null = null;
-    const updated = records.map((r) => {
+    let updated = records.map((r) => {
       if (normalizeStdId(r.stdId || r.stdid) === normId && String(r.lessonId || '').trim() === currentLesson.id) {
-        targetRec = { ...r, assignmentAnswers: answersObj };
-        return targetRec;
+        const nextRec: StudentRecord = { ...r, assignmentAnswers: answersObj };
+        targetRec = nextRec;
+        return nextRec;
       }
       return r;
     });
+
+    if (cmsSettings.aiAutoGradeOnSubmit && targetRec) {
+      const aiRes = await evaluateAssignmentWithAi(currentLesson, targetRec);
+      if (aiRes.confidence === 'high') {
+        const gradedRec: StudentRecord = {
+          ...(targetRec as StudentRecord),
+          assignmentScore: aiRes.score,
+          teacherFeedback: `[AI ตรวจอัตโนมัติ] ${aiRes.feedback}`,
+        };
+        targetRec = gradedRec;
+        updated = updated.map((r) =>
+          getRecordTrashKey(r) === getRecordTrashKey(gradedRec) ? gradedRec : r
+        );
+      }
+    }
 
     setRecords(updated);
     saveCachedRecords(updated);
@@ -942,7 +944,6 @@ export default function App() {
     }
     setAssignSaveBusy(false);
 
-    // Proceed to Quiz Step
     const attempts = targetRec ? Number((targetRec as StudentRecord).quizAttempts) || 0 : 0;
     const bestScore = targetRec ? Number((targetRec as StudentRecord).bestQuizScore) || 0 : 0;
     const passed = targetRec ? Boolean((targetRec as StudentRecord).quizPassed) : false;
@@ -1009,7 +1010,6 @@ export default function App() {
     navigate('view-home');
   };
 
-  // Student Score Check (validate 6xxxxxxxxx 10 digits)
   const loginCheckScore = async () => {
     const idCheck = validateStudentId(checkStdId);
     if (!idCheck.valid) {
@@ -1052,7 +1052,6 @@ export default function App() {
     navigate('view-student-result');
   };
 
-  // Student course summary computation
   const studentCourseSummaries = useMemo(() => {
     if (!studentResultData) return [];
     const allLessons = [...(courses['m-ton'] || []), ...(courses['m-ปลาย'] || [])];
@@ -1093,7 +1092,6 @@ export default function App() {
     });
   }, [studentResultData, courses]);
 
-  // Teacher Login
   const loginTeacher = async () => {
     if (teacherPwd.trim() === '954803') {
       setTeacherPwd('');
@@ -1104,7 +1102,6 @@ export default function App() {
     }
   };
 
-  // Teacher Dashboard filtering & metrics
   const validRecords = useMemo(
     () => records.filter((r) => r && (r.stdId || r.stdName || r.lessonTitle || r.lessontitle)),
     [records]
@@ -1157,7 +1154,6 @@ export default function App() {
     return list;
   }, [validRecords, filterLevel, filterSession, filterStatus, teacherSearch]);
 
-  // Soft Delete & Trash operations
   const moveRecordsToTrash = async (targets: StudentRecord[], reason = 'ครูลบข้อมูล (ตัวเทส/รหัสผิด)') => {
     if (targets.length === 0) return;
     const nowText = new Date().toLocaleString('th-TH');
@@ -1207,7 +1203,6 @@ export default function App() {
     showNotice(`ลบข้อมูลของ ${item.record.stdName || item.record.stdId} ออกจากถังขยะถาวรแล้ว`, 'ลบถาวรสำเร็จ');
   };
 
-  // Edit / Migrate Student ID & Name without losing worksheet/quiz/grade data
   const smartMergeAssignmentAnswers = (
     primary?: StudentRecord['assignmentAnswers'],
     secondary?: StudentRecord['assignmentAnswers']
@@ -1268,7 +1263,6 @@ export default function App() {
 
     setEditStdBusy(true);
 
-    // 1) Update in-place when keeping the same numeric ID (only fixing name or formatting)
     if (isSameNormId) {
       const targetKeySet = new Set(targetRecords.map((t) => getRecordTrashKey(t)));
       const updatedList: StudentRecord[] = [];
@@ -1296,11 +1290,9 @@ export default function App() {
       return;
     }
 
-    // 2) Migrate records to the new valid 6xxxxxxxxx student ID (preserving & merging all quiz, worksheet & grade data)
     const oldKeySet = new Set(targetRecords.map((t) => getRecordTrashKey(t)));
     let workingRecords = [...records];
     const migratedToSave: StudentRecord[] = [];
-
     const existingOldTermAtt = getTermAttendanceScore(oldRawId, records);
 
     for (const oldRec of targetRecords) {
@@ -1369,10 +1361,8 @@ export default function App() {
       }
     }
 
-    // Remove old wrong-ID rows from active list (they will be backed up in Trash below)
     workingRecords = workingRecords.filter((r) => !oldKeySet.has(getRecordTrashKey(r)));
 
-    // Migrate Term Attendance Store if student had term attendance recorded under the old ID
     if (existingOldTermAtt !== null) {
       saveTermAttendanceToStore(newStdId, cleanNewName, existingOldTermAtt);
       workingRecords = workingRecords.map((r) =>
@@ -1380,7 +1370,6 @@ export default function App() {
       );
     }
 
-    // Save newly migrated records to Google Sheets FIRST (safety first!)
     for (const rec of migratedToSave) {
       await syncToCloud(rec);
     }
@@ -1404,11 +1393,9 @@ export default function App() {
       });
     }
 
-    // Move old wrong-ID rows into Trash as backup (with reason)
     const nowText = new Date().toLocaleString('th-TH');
     const trashMap = new Map<string, TrashedRecord>();
     trashItems.forEach((t) => trashMap.set(t.trashKey, t));
-    // Ensure target new keys are not marked as trashed
     migratedToSave.forEach((m) => trashMap.delete(getRecordTrashKey(m)));
 
     const backupEntries: TrashedRecord[] = targetRecords.map((rec) => ({
@@ -1437,12 +1424,50 @@ export default function App() {
     );
   };
 
-  // Grading modal
+  const findLessonById = useCallback(
+    (lessonId?: string): Lesson | undefined => {
+      const lid = String(lessonId || '').trim();
+      for (const lvl of ['m-ton', 'm-ปลาย'] as CourseLevel[]) {
+        const hit = (courses[lvl] || []).find((l) => l.id === lid);
+        if (hit) return hit;
+      }
+      return undefined;
+    },
+    [courses]
+  );
+
   const openGradingModal = (rec: StudentRecord) => {
     setGradingRecord(rec);
     const cur = getRecordAssignmentScore(rec);
-    setGradeScoreInput(cur !== null ? String(cur) : '');
-    setGradeFeedbackInput(rec.teacherFeedback || '');
+    const batchMatch = batchSuggestions[getRecordTrashKey(rec)]?.ai;
+    if (cur !== null) {
+      setGradeScoreInput(String(cur));
+      setGradeFeedbackInput(rec.teacherFeedback || '');
+      setAiGradePreview(batchMatch || null);
+    } else if (batchMatch) {
+      setGradeScoreInput(String(batchMatch.score));
+      setGradeFeedbackInput(batchMatch.feedback);
+      setAiGradePreview(batchMatch);
+    } else {
+      setGradeScoreInput('');
+      setGradeFeedbackInput(rec.teacherFeedback || '');
+      setAiGradePreview(null);
+    }
+  };
+
+  const runAiGradeForCurrentModal = async () => {
+    if (!gradingRecord) return;
+    const lesson = findLessonById(gradingRecord.lessonId || gradingRecord.lessonid);
+    if (!lesson) {
+      showNotice('ไม่พบข้อมูลรายวิชาของใบงานนี้');
+      return;
+    }
+    setAiGradeBusy(true);
+    const res = await evaluateAssignmentWithAi(lesson, gradingRecord);
+    setAiGradePreview(res);
+    setGradeScoreInput(String(res.score));
+    setGradeFeedbackInput(res.feedback);
+    setAiGradeBusy(false);
   };
 
   const saveAssignmentGrade = async () => {
@@ -1483,7 +1508,71 @@ export default function App() {
     showNotice('บันทึกผลการตรวจใบงานลงฐานข้อมูลเรียบร้อย', 'บันทึกสำเร็จ');
   };
 
-  // Attendance Modal
+  const ungradedList = useMemo(() => {
+    let list = validRecords.filter((r) => hasStudentSubmittedAssignment(r) && getRecordAssignmentScore(r) === null);
+    if (ungradedLevel !== 'all') list = list.filter((r) => (r.level || '') === ungradedLevel);
+    if (ungradedCourse !== 'all') {
+      list = list.filter((r) => r.courseCode === ungradedCourse || (r.lessonTitle && r.lessonTitle.includes(ungradedCourse)));
+    }
+    return list;
+  }, [validRecords, ungradedLevel, ungradedCourse]);
+
+  const runBatchAiGradeUngraded = async () => {
+    if (ungradedList.length === 0) return;
+    setBatchGradingBusy(true);
+    const nextMap: Record<string, { record: StudentRecord; ai: AiGradeResult }> = { ...batchSuggestions };
+
+    for (let i = 0; i < ungradedList.length; i++) {
+      const rec = ungradedList[i];
+      const key = getRecordTrashKey(rec);
+      setBatchProgressText(`กำลังวิเคราะห์งานที่ ${i + 1} / ${ungradedList.length} (${rec.stdName || rec.stdId})...`);
+      const lesson = findLessonById(rec.lessonId || rec.lessonid);
+      if (lesson) {
+        const ai = await evaluateAssignmentWithAi(lesson, rec);
+        nextMap[key] = { record: rec, ai };
+      }
+    }
+
+    setBatchSuggestions(nextMap);
+    setBatchProgressText('');
+    setBatchGradingBusy(false);
+  };
+
+  const applyAllBatchAiGrades = async () => {
+    const entries = Object.entries(batchSuggestions);
+    if (entries.length === 0) return;
+    setBatchGradingBusy(true);
+
+    const suggestionByKey = new Map(entries);
+    const toSync: StudentRecord[] = [];
+    const nextRecords = records.map((r) => {
+      const k = getRecordTrashKey(r);
+      const hit = suggestionByKey.get(k);
+      if (hit) {
+        const updated: StudentRecord = {
+          ...r,
+          assignmentScore: hit.ai.score,
+          teacherFeedback: hit.ai.feedback,
+        };
+        toSync.push(updated);
+        return updated;
+      }
+      return r;
+    });
+
+    setRecords(nextRecords);
+    saveCachedRecords(nextRecords);
+    for (let i = 0; i < toSync.length; i++) {
+      setBatchProgressText(`กำลังบันทึกลง Google Sheets (${i + 1}/${toSync.length})...`);
+      await syncToCloud(toSync[i]);
+    }
+
+    setBatchSuggestions({});
+    setBatchProgressText('');
+    setBatchGradingBusy(false);
+    showNotice(`บันทึกคะแนนจาก AI ทั้งหมด ${toSync.length} รายการลงฐานข้อมูลเรียบร้อยแล้ว!`, 'บันทึกสำเร็จ');
+  };
+
   const uniqueStudentsList = useMemo(() => {
     const map: Record<string, { stdId: string; stdName: string }> = {};
     records.forEach((r) => {
@@ -1589,7 +1678,6 @@ export default function App() {
     showNotice(`บันทึกคะแนนเข้าเรียนรวมทั้งเทอมของ ${stdName} (${numericScore} คะแนน) ลงฐานข้อมูลเรียบร้อย`, 'บันทึกสำเร็จ');
   };
 
-  // In-Class Modal
   const openInClassModal = (fromLogin = false) => {
     setInClassAuthed(false);
     setInClassPwd('');
@@ -1698,7 +1786,6 @@ export default function App() {
     setInClassNote('');
   };
 
-  // Maintenance controls
   const setCloudMaintenance = async (enabled: boolean, customMessage?: string) => {
     const payload: MaintenanceState = {
       enabled,
@@ -1749,7 +1836,6 @@ export default function App() {
     await saveCmsSettingsToCloud(settings);
   };
 
-  // Helper render for Student ID validation status
   const renderStdIdValidationHint = (rawVal: string) => {
     if (!rawVal) {
       return (
@@ -1784,13 +1870,11 @@ export default function App() {
 
   const isLockedScreen = maintenance.enabled && !teacherBypass;
 
-  // Course summary stats for Home View
   const mTonCoursesCount = useMemo(() => new Set((courses['m-ton'] || []).map((l) => l.code)).size, [courses]);
   const mTonSessionsCount = (courses['m-ton'] || []).length;
   const mPlaiCoursesCount = useMemo(() => new Set((courses['m-ปลาย'] || []).map((l) => l.code)).size, [courses]);
   const mPlaiSessionsCount = (courses['m-ปลาย'] || []).length;
 
-  // Group current level lessons
   const groupedLevelCourses = useMemo(() => {
     const list = courses[currentLevel] || [];
     const grouped: Record<string, { code: string; title: string; sessions: Lesson[] }> = {};
@@ -1803,15 +1887,6 @@ export default function App() {
     return Object.values(grouped);
   }, [courses, currentLevel]);
 
-  const ungradedList = useMemo(() => {
-    let list = validRecords.filter((r) => hasStudentSubmittedAssignment(r) && getRecordAssignmentScore(r) === null);
-    if (ungradedLevel !== 'all') list = list.filter((r) => (r.level || '') === ungradedLevel);
-    if (ungradedCourse !== 'all') {
-      list = list.filter((r) => r.courseCode === ungradedCourse || (r.lessonTitle && r.lessonTitle.includes(ungradedCourse)));
-    }
-    return list;
-  }, [validRecords, ungradedLevel, ungradedCourse]);
-
   const allUniqueCourseCodes = useMemo(() => {
     const map: Record<string, string> = {};
     [...(courses['m-ton'] || []), ...(courses['m-ปลาย'] || [])].forEach((l) => {
@@ -1822,7 +1897,6 @@ export default function App() {
 
   return (
     <>
-      {/* Boot Loader */}
       {!bootResolved && !teacherBypass && (
         <div id="maint-boot-loader">
           <div className="card" style={{ maxWidth: '400px', width: '100%', textAlign: 'center', padding: '30px 22px' }}>
@@ -1850,7 +1924,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Maintenance Overlay */}
       {bootResolved && isLockedScreen && (
         <div id="maintenance-overlay">
           <div
@@ -2018,7 +2091,6 @@ export default function App() {
         </div>
       )}
 
-      {/* APP SHELL */}
       {bootResolved && !isLockedScreen && (
         <div id="app-shell" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
           {maintenance.enabled && teacherBypass && (
@@ -2040,7 +2112,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Header */}
           <header className="site-header">
             <div className="header-inner">
               <div className="brand" onClick={() => navigate('view-home')}>
@@ -2109,7 +2180,6 @@ export default function App() {
           </header>
 
           <div className="container">
-            {/* 1. HOME VIEW */}
             {view === 'view-home' && (
               <div className="view-panel">
                 <section className="gemini-hero-card">
@@ -2156,7 +2226,6 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* News Board */}
                 <section className="news-board-card">
                   <div className="news-board-header">
                     <i className="fa-solid fa-bullhorn" style={{ color: '#B95D78', fontSize: '1.1rem' }}></i>
@@ -2203,7 +2272,6 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* Level Selection */}
                 <section style={{ marginBottom: '24px' }}>
                   <div className="gemini-section-head">
                     <div>
@@ -2263,7 +2331,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 2. LESSON LIST VIEW */}
             {view === 'view-lessons' && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-home')}>
@@ -2337,7 +2404,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 3. STUDENT LOGIN FOR ATTENDANCE */}
             {view === 'view-lesson-login' && currentLesson && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-lessons')}>
@@ -2416,7 +2482,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 4. STEP 1: READING */}
             {view === 'view-step-read' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
@@ -2540,7 +2605,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 5. STEP 2: MATCHING GAME / FLIP CARD GAME */}
             {view === 'view-step-matching' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
@@ -2773,7 +2837,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 6. STEP 3: ASSIGNMENT */}
             {view === 'view-step-assignment' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
@@ -2957,7 +3020,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 7. STEP 4: QUIZ */}
             {view === 'view-step-quiz' && currentLesson && currentStudent && (
               <div className="view-panel">
                 <div className="step-indicator">
@@ -3047,7 +3109,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 8. STUDENT LOGIN TO VIEW SCORE */}
             {view === 'view-student-login' && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-home')}>
@@ -3114,7 +3175,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 9. STUDENT SCORE RESULT VIEW */}
             {view === 'view-student-result' && studentResultData && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-student-login')}>
@@ -3277,7 +3337,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 10. TEACHER LOGIN */}
             {view === 'view-teacher-login' && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-home')}>
@@ -3323,7 +3382,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 11. TEACHER DASHBOARD */}
             {view === 'view-teacher-dashboard' && (
               <div className="view-panel">
                 <span className="back-btn" onClick={() => navigate('view-home')}>
@@ -3350,10 +3408,10 @@ export default function App() {
                         style={{ background: 'var(--warning)', color: 'white' }}
                         onClick={() => setUngradedOpen(true)}
                       >
-                        <i className="fa-solid fa-clipboard-list"></i> งานรอตรวจ ({ungradedCount})
+                        <i className="fa-solid fa-clipboard-list"></i> งานรอตรวจ / ให้ AI ช่วยตรวจ ({ungradedCount})
                       </button>
                       <button type="button" className="btn btn-sm" onClick={() => setCmsModalOpen(true)}>
-                        <i className="fa-solid fa-sliders"></i> จัดการบทเรียน / หลังบ้าน
+                        <i className="fa-solid fa-sliders"></i> จัดการบทเรียน / คีย์เวิร์ด AI
                       </button>
                       <button
                         type="button"
@@ -3420,7 +3478,7 @@ export default function App() {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    เช็คชื่อ ตรวจใบงาน ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/ข้อสอบ/การล็อคครั้งเรียนได้จากหน้านี้ทั้งหมด
+                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/ข้อสอบ/การล็อคครั้งเรียนได้จากหน้านี้ทั้งหมด
                   </p>
 
                   <div className="teacher-metrics-grid">
@@ -3535,7 +3593,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Search & Bulk Trash bar */}
                   <div
                     style={{
                       display: 'flex',
@@ -3751,7 +3808,7 @@ export default function App() {
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
 
-          {/* MODAL: GRADING */}
+          {/* MODAL: GRADING + AI */}
           {gradingRecord && (
             <div
               className="modal active"
@@ -3769,14 +3826,7 @@ export default function App() {
 
                 <div style={{ marginBottom: '12px' }}>
                   {(() => {
-                    let lesson: Lesson | undefined;
-                    for (const lvl of ['m-ton', 'm-ปลาย'] as CourseLevel[]) {
-                      const hit = (courses[lvl] || []).find((l) => l.id === gradingRecord.lessonId);
-                      if (hit) {
-                        lesson = hit;
-                        break;
-                      }
-                    }
+                    const lesson = findLessonById(gradingRecord.lessonId || gradingRecord.lessonid);
                     const tasks = lesson ? lesson.assignmentTasks || [] : [];
                     let ansObj: unknown = gradingRecord.assignmentAnswers || gradingRecord.assignmentanswers || {};
                     if (typeof ansObj === 'string' && ansObj.startsWith('{')) {
@@ -3828,6 +3878,81 @@ export default function App() {
                   })()}
                 </div>
 
+                {/* AI Co-Pilot Box */}
+                <div
+                  style={{
+                    background: '#FAF5FF',
+                    border: '1px solid var(--border-soft)',
+                    borderRadius: '12px',
+                    padding: '12px',
+                    marginBottom: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--pastel-purple)' }}>
+                      <i className="fa-solid fa-wand-magic-sparkles"></i> ผู้ช่วย AI วิเคราะห์คำตอบและคีย์เวิร์ด
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      disabled={aiGradeBusy}
+                      onClick={runAiGradeForCurrentModal}
+                    >
+                      {aiGradeBusy ? (
+                        <>
+                          <i className="fa-solid fa-spinner fa-spin"></i> กำลังวิเคราะห์...
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-robot"></i> ให้ AI วิเคราะห์ &amp; เติมคะแนนแนะนำ
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {aiGradePreview && (
+                    <div style={{ marginTop: '10px', fontSize: '0.82rem', lineHeight: 1.55 }}>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                        <span className="badge badge-pass">
+                          {aiGradePreview.mode === 'ai-hybrid' ? 'โหมด Gemini AI + คีย์เวิร์ด' : 'โหมดคีย์เวิร์ดอัตโนมัติ'}
+                        </span>
+                        <span className={`badge ${aiGradePreview.submissionTiming === 'late' ? 'badge-wait' : 'badge-pass'}`}>
+                          {aiGradePreview.submissionTiming === 'late'
+                            ? 'ส่งย้อนหลัง (เกณฑ์ 5-7 คะแนน)'
+                            : aiGradePreview.submissionTiming === 'on-time'
+                              ? 'ส่งตามกำหนด (เกณฑ์ 7-10 คะแนน)'
+                              : 'ไม่ระบุวันส่ง (คิดตามจริง 0-10)'}
+                        </span>
+                        <span
+                          className="badge"
+                          style={{ background: 'white', border: '1px solid var(--border-soft)', color: 'var(--pastel-purple)' }}
+                        >
+                          คะแนนแนะนำ: {aiGradePreview.score}/10
+                        </span>
+                      </div>
+
+                      {aiGradePreview.note && (
+                        <div style={{ color: '#8C5319', fontSize: '0.76rem', marginBottom: '6px' }}>
+                          <i className="fa-solid fa-circle-info"></i> {aiGradePreview.note}
+                        </div>
+                      )}
+
+                      {aiGradePreview.matchedKeywords.length > 0 && (
+                        <div style={{ marginBottom: '4px' }}>
+                          <strong style={{ color: 'var(--success)' }}>✓ พบคีย์เวิร์ด:</strong>{' '}
+                          {aiGradePreview.matchedKeywords.join(', ')}
+                        </div>
+                      )}
+                      {aiGradePreview.missingKeywords.length > 0 && (
+                        <div>
+                          <strong style={{ color: '#BE123C' }}>! ประเด็นที่ยังขาด:</strong>{' '}
+                          {aiGradePreview.missingKeywords.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div className="input-group">
                   <label>คะแนนใบงาน (เต็ม 10 คะแนน)</label>
                   <input
@@ -3867,15 +3992,15 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: UNGRADED LIST */}
+          {/* MODAL: UNGRADED LIST + BATCH AI */}
           {ungradedOpen && (
             <div
               className="modal active"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setUngradedOpen(false);
+                if (e.target === e.currentTarget && !batchGradingBusy) setUngradedOpen(false);
               }}
             >
-              <div className="modal-content" style={{ maxWidth: '640px' }}>
+              <div className="modal-content modal-xl">
                 <div
                   style={{
                     display: 'flex',
@@ -3887,15 +4012,53 @@ export default function App() {
                   }}
                 >
                   <h3 style={{ color: 'var(--pastel-purple)' }}>
-                    <i className="fa-solid fa-clipboard-question"></i> งานที่ยังไม่ได้ตรวจ
+                    <i className="fa-solid fa-clipboard-question"></i> งานที่ยังไม่ได้ตรวจ ({ungradedList.length})
                   </h3>
-                  <button type="button" className="btn btn-sm btn-outline" onClick={() => syncFromCloud(false)}>
-                    <i className="fa-solid fa-arrows-rotate"></i> รีเฟรช
-                  </button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={batchGradingBusy || ungradedList.length === 0}
+                      onClick={runBatchAiGradeUngraded}
+                    >
+                      <i className={`fa-solid ${batchGradingBusy ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>{' '}
+                      AI ช่วยตรวจทั้งหมด ({ungradedList.length})
+                    </button>
+                    {Object.keys(batchSuggestions).length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ background: 'var(--success)' }}
+                        disabled={batchGradingBusy}
+                        onClick={applyAllBatchAiGrades}
+                      >
+                        <i className="fa-solid fa-check-double"></i> อนุมัติและบันทึกผล AI ({Object.keys(batchSuggestions).length})
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm btn-outline" disabled={batchGradingBusy} onClick={() => syncFromCloud(false)}>
+                      <i className="fa-solid fa-arrows-rotate"></i> รีเฟรช
+                    </button>
+                  </div>
                 </div>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                  แสดงเฉพาะนักศึกษาที่ส่งคำตอบใบงานแล้ว และรอคุณครูให้คะแนน
+                  แสดงเฉพาะนักศึกษาที่ส่งคำตอบใบงานแล้ว และรอคุณครูให้คะแนน (กด &ldquo;AI ช่วยตรวจทั้งหมด&rdquo; เพื่อให้ AI เสนอคะแนนและคำแนะนำก่อนกดอนุมัติได้เลยครับ)
                 </p>
+
+                {batchProgressText && (
+                  <div
+                    style={{
+                      background: '#FAF5FF',
+                      border: '1px solid var(--border-soft)',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '0.82rem',
+                      color: 'var(--pastel-purple)',
+                      marginBottom: '10px',
+                    }}
+                  >
+                    <i className="fa-solid fa-spinner fa-spin"></i> {batchProgressText}
+                  </div>
+                )}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
                   <select
@@ -3940,7 +4103,7 @@ export default function App() {
                         <th>รหัส / ผู้เรียน</th>
                         <th>วิชา / ครั้งที่</th>
                         <th>ส่งเมื่อ</th>
-                        <th>จัดการ</th>
+                        <th>จัดการ / ผลวิเคราะห์ AI</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3951,45 +4114,54 @@ export default function App() {
                           </td>
                         </tr>
                       ) : (
-                        ungradedList.map((r, i) => (
-                          <tr key={getRecordTrashKey(r) + '_' + i}>
-                            <td>
-                              <strong>{r.stdId || '-'}</strong>
-                              <br />
-                              <small>{r.stdName || 'ไม่ระบุชื่อ'}</small>
-                            </td>
-                            <td>
-                              <span
-                                className="badge"
-                                style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}
-                              >
-                                {r.session || '-'}
-                              </span>
-                              <br />
-                              <small>{r.lessonTitle || '-'}</small>
-                            </td>
-                            <td>
-                              <small>{r.attendedAt || '-'}</small>
-                            </td>
-                            <td>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{ background: 'var(--warning)', color: 'white' }}
-                                onClick={() => openGradingModal(r)}
-                              >
-                                <i className="fa-solid fa-pen"></i> ตรวจงานนี้
-                              </button>
-                            </td>
-                          </tr>
-                        ))
+                        ungradedList.map((r, i) => {
+                          const batchAi = batchSuggestions[getRecordTrashKey(r)]?.ai;
+                          return (
+                            <tr key={getRecordTrashKey(r) + '_' + i}>
+                              <td>
+                                <strong>{r.stdId || '-'}</strong>
+                                <br />
+                                <small>{r.stdName || 'ไม่ระบุชื่อ'}</small>
+                              </td>
+                              <td>
+                                <span
+                                  className="badge"
+                                  style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}
+                                >
+                                  {r.session || '-'}
+                                </span>
+                                <br />
+                                <small>{r.lessonTitle || '-'}</small>
+                              </td>
+                              <td>
+                                <small>{r.attendedAt || '-'}</small>
+                              </td>
+                              <td>
+                                {batchAi && (
+                                  <div style={{ marginBottom: '6px', fontSize: '0.76rem', color: 'var(--success)', fontWeight: 600 }}>
+                                    AI แนะนำ: {batchAi.score}/10 ({batchAi.submissionTiming === 'late' ? 'ส่งย้อนหลัง' : 'ตรงกำหนด'})
+                                    <div style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{batchAi.feedback}</div>
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ background: 'var(--warning)', color: 'white' }}
+                                  onClick={() => openGradingModal(r)}
+                                >
+                                  <i className="fa-solid fa-pen"></i> {batchAi ? 'ดู/แก้ไขผลนี้' : 'ตรวจงานนี้'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
 
                 <div style={{ marginTop: '14px' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setUngradedOpen(false)}>
+                  <button type="button" className="btn btn-secondary" disabled={batchGradingBusy} onClick={() => setUngradedOpen(false)}>
                     ปิดหน้าต่าง
                   </button>
                 </div>
@@ -3997,7 +4169,7 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: TERM ATTENDANCE (ค้นหาด้วยรหัสทันที) */}
+          {/* MODAL: TERM ATTENDANCE */}
           {attModalOpen && (
             <div
               className="modal active"
@@ -4203,7 +4375,7 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: IN-CLASS SCORING (ค้นหาด้วยรหัสทันที) */}
+          {/* MODAL: IN-CLASS SCORING */}
           {inClassOpen && (
             <div
               className="modal active"
@@ -4425,7 +4597,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: TRASH (กู้คืน / ลบถาวร) */}
           <TrashModal
             isOpen={trashModalOpen}
             onClose={() => setTrashModalOpen(false)}
@@ -4438,7 +4609,6 @@ export default function App() {
             }}
           />
 
-          {/* MODAL: TEACHER CMS (แก้ล็อค, เนื้อหา, ข้อสอบรูปแบบเดิม, ข่าวสาร) */}
           <TeacherCmsModal
             isOpen={cmsModalOpen}
             onClose={() => setCmsModalOpen(false)}
@@ -4449,7 +4619,6 @@ export default function App() {
             onSaveCmsSettings={handleCmsSaveSettings}
           />
 
-          {/* MODAL: EDIT / MIGRATE STUDENT ID (แก้รหัสเก่า/ผิด โดยข้อมูลและใบงานไม่หาย) */}
           {editStdRecord && (
             <div
               className="modal active"
@@ -4579,7 +4748,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: KPC ALERT */}
           {kpcOpen && (
             <div
               className="modal active"
@@ -4618,7 +4786,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: LIGHTBOX */}
           {lightboxSrc && (
             <div className="modal active" onClick={() => setLightboxSrc(null)}>
               <div style={{ position: 'relative', maxWidth: '92%', maxHeight: '92%' }}>
@@ -4641,7 +4808,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: MAINTENANCE MESSAGE PROMPT */}
           {maintPromptOpen && (
             <div
               className="modal active"
@@ -4689,7 +4855,6 @@ export default function App() {
         </div>
       )}
 
-      {/* IN-APP NOTICE DIALOG */}
       {noticeDialog && (
         <div
           className="modal active"
@@ -4734,7 +4899,6 @@ export default function App() {
         </div>
       )}
 
-      {/* IN-APP CONFIRM DIALOG */}
       {confirmDialog && (
         <div
           className="modal active"
@@ -4782,3 +4946,4 @@ export default function App() {
     </>
   );
 }
+```
