@@ -3074,18 +3074,40 @@ const duplicateReportMap = useMemo(
                   </div>
                 </div>
 
-                <button type="button" className="btn" disabled={assignSaveBusy} onClick={saveAssignmentAndNext}>
-                  {assignSaveBusy ? (
-                    <>
-                      <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกงานขึ้นระบบคลาวด์...
-                    </>
-                  ) : (
-                    <>
-                      <i className="fa-solid fa-paper-plane"></i> ส่งคำตอบใบงาน และทำแบบทดสอบ{' '}
-                      <i className="fa-solid fa-arrow-right"></i>
-                    </>
-                  )}
-                </button>
+                {currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonRecord) !== null ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      const attempts = Number(currentStudentLessonRecord.quizAttempts) || 0;
+                      if (attempts >= 2) {
+                        showNotice('คุณครูตรวจใบงานและคุณใช้สิทธิ์สอบครบ 2 ครั้งแล้วครับ', 'เรียนครบทุกขั้นตอนแล้ว');
+                        navigate('view-home');
+                      } else {
+                        setQuizSelected({});
+                        navigate('view-step-quiz');
+                      }
+                    }}
+                  >
+                    <i className="fa-solid fa-arrow-right"></i>{' '}
+                    {(Number(currentStudentLessonRecord.quizAttempts) || 0) >= 2
+                      ? 'เรียนครบแล้ว • กลับหน้าแรก'
+                      : 'ใบงานตรวจแล้ว • ข้ามไปทำแบบทดสอบ'}
+                  </button>
+                ) : (
+                  <button type="button" className="btn" disabled={assignSaveBusy} onClick={saveAssignmentAndNext}>
+                    {assignSaveBusy ? (
+                      <>
+                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกงานขึ้นระบบคลาวด์...
+                      </>
+                    ) : (
+                      <>
+                        <i className="fa-solid fa-paper-plane"></i> ส่งคำตอบใบงาน และทำแบบทดสอบ{' '}
+                        <i className="fa-solid fa-arrow-right"></i>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             )}
 
