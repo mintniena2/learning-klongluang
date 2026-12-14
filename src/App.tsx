@@ -17,10 +17,6 @@ import type {
 } from './types/classroom';
 import { evaluateAssignmentWithAi } from './utils/aiGrader';
 import {
-  buildDuplicateSummaryMap,
-  findSelfDuplicateTaskPairs,
-} from './utils/duplicateCheck';
-import {
   buildMergedCourses,
   calculateSubjectSummary,
   DEFAULT_CMS_SETTINGS,
@@ -51,6 +47,7 @@ import {
   validateStudentId,
   type LessonOverrideEntry,
 } from './utils/cloudSync';
+import { findSelfDuplicateTaskPairs } from './utils/duplicateCheck';
 
 interface FlipCardItem {
   uid: string;
@@ -680,13 +677,15 @@ export default function App() {
       setRecords(updated);
       saveCachedRecords(updated);
     }
-if (
+
+    if (
       existing &&
       (hasStudentSubmittedAssignment(existing) || getRecordAssignmentScore(existing) !== null)
     ) {
       setDuplicateLessonNotice({ record: existing, lesson: currentLesson });
       return;
     }
+
     setReadLiked(false);
     navigate('view-step-read');
     startReadingPage(0);
@@ -877,6 +876,18 @@ if (
     }
   };
 
+  const currentStudentLessonRecord = useMemo(() => {
+    if (!currentStudent || !currentLesson) return null;
+    const normId = normalizeStdId(currentStudent.id);
+    return (
+      records.find(
+        (r) =>
+          normalizeStdId(r.stdId || r.stdid) === normId &&
+          String(r.lessonId || '').trim() === currentLesson.id
+      ) || null
+    );
+  }, [records, currentStudent, currentLesson]);
+
   const goToAssignmentStep = () => {
     if (!currentLesson || !currentStudent) return;
     if (!matchingCompleted) {
@@ -918,7 +929,8 @@ if (
         return;
       }
     }
-if (currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonRecord) !== null) {
+
+    if (currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonRecord) !== null) {
       showNotice('ใบงานนี้คุณครูตรวจให้คะแนนเรียบร้อยแล้ว ไม่สามารถส่งซ้ำทับคะแนนเดิมได้ครับ');
       return;
     }
@@ -932,6 +944,7 @@ if (currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonR
       );
       return;
     }
+
     setAssignSaveBusy(true);
     const normId = normalizeStdId(currentStudent.id);
     const answersObj: Record<string, string> = {};
@@ -1133,22 +1146,7 @@ if (currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonR
     () => records.filter((r) => r && (r.stdId || r.stdName || r.lessonTitle || r.lessontitle)),
     [records]
   );
-const duplicateReportMap = useMemo(
-    () => buildDuplicateSummaryMap(validRecords),
-    [validRecords]
-  );
 
-  const currentStudentLessonRecord = useMemo(() => {
-    if (!currentStudent || !currentLesson) return null;
-    const normId = normalizeStdId(currentStudent.id);
-    return (
-      records.find(
-        (r) =>
-          normalizeStdId(r.stdId || r.stdid) === normId &&
-          String(r.lessonId || '').trim() === currentLesson.id
-      ) || null
-    );
-  }, [records, currentStudent, currentLesson]);
   const ungradedCount = useMemo(
     () => validRecords.filter((r) => hasStudentSubmittedAssignment(r) && getRecordAssignmentScore(r) === null).length,
     [validRecords]
@@ -2935,7 +2933,8 @@ const duplicateReportMap = useMemo(
                         ไม่อนุญาตให้กด Copy / Paste (Ctrl+V / คลิกขวาวาง / ลากวาง) ลงในช่องใบงาน เพื่อให้นักศึกษาได้อ่านทำความเข้าใจและเรียบเรียงคำตอบด้วยตนเองครับ
                       </div>
                     </div>
-{(() => {
+
+                    {(() => {
                       const gradedScore = currentStudentLessonRecord
                         ? getRecordAssignmentScore(currentStudentLessonRecord)
                         : null;
@@ -2962,6 +2961,7 @@ const duplicateReportMap = useMemo(
                       }
                       return null;
                     })()}
+
                     {pasteWarningCount > 0 && (
                       <div className="paste-warning-alert">
                         <span>
@@ -3899,18 +3899,18 @@ const duplicateReportMap = useMemo(
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
 
-          {/* MODAL: GRADING + AI */}
+          {/* MODAL: GRADING + AI (LOCKED) */}
           {gradingRecord && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setGradingRecord(null);
-              }}
-            >
-              <div className="modal active">
-                <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '8px' }}>
-                  <i className="fa-solid fa-pen-to-square"></i> ตรวจและให้คะแนนใบงาน
-                </h3>
+            <div className="modal active">
+              <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
+                    <i className="fa-solid fa-pen-to-square"></i> ตรวจและให้คะแนนใบงาน
+                  </h3>
+                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setGradingRecord(null)}>
+                    <i className="fa-solid fa-xmark"></i> ปิด
+                  </button>
+                </div>
                 <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                   ผู้เรียน: {gradingRecord.stdName} ({gradingRecord.stdId}) - {gradingRecord.lessonTitle} {gradingRecord.session}
                 </p>
@@ -4082,15 +4082,10 @@ const duplicateReportMap = useMemo(
             </div>
           )}
 
-          {/* MODAL: UNGRADED LIST + BATCH AI */}
+          {/* MODAL: UNGRADED LIST + BATCH AI (LOCKED) */}
           {ungradedOpen && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget && !batchGradingBusy) setUngradedOpen(false);
-              }}
-            >
-              <div className="modal active">
+            <div className="modal active">
+              <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
                 <div
                   style={{
                     display: 'flex',
@@ -4259,18 +4254,18 @@ const duplicateReportMap = useMemo(
             </div>
           )}
 
-          {/* MODAL: TERM ATTENDANCE */}
+          {/* MODAL: TERM ATTENDANCE (LOCKED) */}
           {attModalOpen && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setAttModalOpen(false);
-              }}
-            >
-              <div className="modal active">
-                <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '8px' }}>
-                  <i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียนรวมทั้งเทอม
-                </h3>
+            <div className="modal active">
+              <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
+                    <i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียนรวมทั้งเทอม
+                  </h3>
+                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setAttModalOpen(false)}>
+                    <i className="fa-solid fa-xmark"></i> ปิด
+                  </button>
+                </div>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                   พิมพ์รหัสนักศึกษาหรือชื่อเพื่อค้นหาและดึงข้อมูลทันที (ไม่ต้องเลื่อนหาในแถบรายการ)
                 </p>
@@ -4465,18 +4460,18 @@ const duplicateReportMap = useMemo(
             </div>
           )}
 
-          {/* MODAL: IN-CLASS SCORING */}
+          {/* MODAL: IN-CLASS SCORING (LOCKED) */}
           {inClassOpen && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setInClassOpen(false);
-              }}
-            >
-              <div className="modal active">
-                <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '6px' }}>
-                  <i className="fa-solid fa-chalkboard-user"></i> สำหรับเรียนในชั้นเรียน
-                </h3>
+            <div className="modal active">
+              <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
+                    <i className="fa-solid fa-chalkboard-user"></i> สำหรับเรียนในชั้นเรียน
+                  </h3>
+                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setInClassOpen(false)}>
+                    <i className="fa-solid fa-xmark"></i> ปิด
+                  </button>
+                </div>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                   บันทึกคะแนนสำหรับนักศึกษาที่เข้าเรียนในชั้นเรียนกับครู (นำไปคำนวณเหมือนใบงานและแบบทดสอบ)
                 </p>
@@ -4709,17 +4704,23 @@ const duplicateReportMap = useMemo(
             onSaveCmsSettings={handleCmsSaveSettings}
           />
 
+          {/* MODAL: EDIT / MIGRATE STUDENT ID (LOCKED) */}
           {editStdRecord && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget && !editStdBusy) setEditStdRecord(null);
-              }}
-            >
-              <div className="modal active">
-                <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '6px' }}>
-                  <i className="fa-solid fa-user-pen"></i> แก้ไขรหัสนักศึกษา / ย้ายข้อมูล (ไม่เสียใบงาน)
-                </h3>
+            <div className="modal active">
+              <div className="modal-content" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
+                    <i className="fa-solid fa-user-pen"></i> แก้ไขรหัสนักศึกษา / ย้ายข้อมูล (ไม่เสียใบงาน)
+                  </h3>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    disabled={editStdBusy}
+                    onClick={() => setEditStdRecord(null)}
+                  >
+                    <i className="fa-solid fa-xmark"></i> ปิด
+                  </button>
+                </div>
                 <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '12px', lineHeight: 1.55 }}>
                   คะแนนสอบ ใบงานที่ส่งแล้ว ผลการตรวจ และคะแนนเข้าเรียนทั้งหมดจะถูกย้ายไปรหัสใหม่ให้ครบถ้วนโดยไม่สูญหาย (และหากรหัสใหม่เคยส่งครั้งอื่นไว้แล้ว ระบบจะรวมคะแนนให้อัตโนมัติ)
                 </p>
@@ -4839,13 +4840,8 @@ const duplicateReportMap = useMemo(
           )}
 
           {kpcOpen && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setKpcOpen(false);
-              }}
-            >
-              <div className="modal-content" style={{ maxWidth: '400px', textAlign: 'center', padding: '28px 22px' }}>
+            <div className="modal active">
+              <div className="modal-content" style={{ maxWidth: '400px', textAlign: 'center', padding: '28px 22px' }} onClick={(e) => e.stopPropagation()}>
                 <div
                   style={{
                     width: '62px',
@@ -4899,13 +4895,8 @@ const duplicateReportMap = useMemo(
           )}
 
           {maintPromptOpen && (
-            <div
-              className="modal active"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setMaintPromptOpen(false);
-              }}
-            >
-              <div className="modal active">
+            <div className="modal active">
+              <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
                 <h3 style={{ color: 'var(--danger)', marginBottom: '8px' }}>
                   <i className="fa-solid fa-screwdriver-wrench"></i> เปิดโหมดปิดปรับปรุงเว็บไซต์
                 </h3>
@@ -4944,15 +4935,10 @@ const duplicateReportMap = useMemo(
           )}
         </div>
       )}
-{duplicateLessonNotice && (
-        <div
-          className="modal active"
-          style={{ zIndex: 2900 }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDuplicateLessonNotice(null);
-          }}
-        >
-          <div className="modal-content" style={{ maxWidth: '470px', padding: '24px 20px' }}>
+
+      {duplicateLessonNotice && (
+        <div className="modal active" style={{ zIndex: 2900 }}>
+          <div className="modal-content" style={{ maxWidth: '470px', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ color: 'var(--warning)', marginBottom: '8px' }}>
               <i className="fa-solid fa-triangle-exclamation"></i> คุณเคยเข้าเรียนและส่งใบงานนี้ไปแล้ว
             </h3>
@@ -5028,15 +5014,10 @@ const duplicateReportMap = useMemo(
           </div>
         </div>
       )}
+
       {noticeDialog && (
-        <div
-          className="modal active"
-          style={{ zIndex: 3000 }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setNoticeDialog(null);
-          }}
-        >
-          <div className="modal-content" style={{ maxWidth: '420px', textAlign: 'center', padding: '24px 20px' }}>
+        <div className="modal active" style={{ zIndex: 3000 }}>
+          <div className="modal-content" style={{ maxWidth: '420px', textAlign: 'center', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
             <div
               style={{
                 width: '52px',
@@ -5073,14 +5054,8 @@ const duplicateReportMap = useMemo(
       )}
 
       {confirmDialog && (
-        <div
-          className="modal active"
-          style={{ zIndex: 3000 }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setConfirmDialog(null);
-          }}
-        >
-          <div className="modal-content" style={{ maxWidth: '440px', padding: '24px 20px' }}>
+        <div className="modal active" style={{ zIndex: 3000 }}>
+          <div className="modal-content" style={{ maxWidth: '440px', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ color: confirmDialog.danger ? 'var(--danger)' : 'var(--pastel-purple)', marginBottom: '8px' }}>
               <i className={`fa-solid ${confirmDialog.danger ? 'fa-triangle-exclamation' : 'fa-circle-question'}`}></i>{' '}
               {confirmDialog.title}
