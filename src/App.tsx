@@ -1,9 +1,3 @@
-### ไฟล์ที่ 4/4: `src/App.tsx` *(วางทับทั้งหมด 100%)*
-*(เชื่อมหน้าต่าง `InClassModal` นำเข้า Excel / วางตาราง + ป๊อปอัปล็อคสนิท + ระบบ AI + ระบบเตือนทำใบงานซ้ำครบถ้วน)*
-
-⚠️ **เช็กก่อนวางในหน้า GitHub Edit:** กด **`Ctrl + A` > `Delete`** จนเหลือบรรทัด `1` ว่างเปล่า แล้วกดปุ่ม **Copy** มุมขวาบนของกล่องโค้ดนี้ไปวางแค่ **1 ครั้ง** นะครับ
-
-```tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InClassModal } from './components/InClassModal';
 import { TeacherCmsModal } from './components/TeacherCmsModal';
