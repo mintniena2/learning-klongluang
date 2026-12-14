@@ -17,6 +17,10 @@ import type {
 } from './types/classroom';
 import { evaluateAssignmentWithAi } from './utils/aiGrader';
 import {
+  buildDuplicateSummaryMap,
+  findSelfDuplicateTaskPairs,
+} from './utils/duplicateCheck';
+import {
   buildMergedCourses,
   calculateSubjectSummary,
   DEFAULT_CMS_SETTINGS,
@@ -305,6 +309,10 @@ export default function App() {
   const [lessonStdId, setLessonStdId] = useState('');
   const [lessonStdName, setLessonStdName] = useState('');
   const [lessonStartBusy, setLessonStartBusy] = useState(false);
+  const [duplicateLessonNotice, setDuplicateLessonNotice] = useState<{
+    record: StudentRecord;
+    lesson: Lesson;
+  } | null>(null);
 
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [readTimeLeft, setReadTimeLeft] = useState(10);
@@ -672,7 +680,13 @@ export default function App() {
       setRecords(updated);
       saveCachedRecords(updated);
     }
-
+if (
+      existing &&
+      (hasStudentSubmittedAssignment(existing) || getRecordAssignmentScore(existing) !== null)
+    ) {
+      setDuplicateLessonNotice({ record: existing, lesson: currentLesson });
+      return;
+    }
     setReadLiked(false);
     navigate('view-step-read');
     startReadingPage(0);
@@ -904,7 +918,20 @@ export default function App() {
         return;
       }
     }
+if (currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonRecord) !== null) {
+      showNotice('ใบงานนี้คุณครูตรวจให้คะแนนเรียบร้อยแล้ว ไม่สามารถส่งซ้ำทับคะแนนเดิมได้ครับ');
+      return;
+    }
 
+    const selfDups = findSelfDuplicateTaskPairs(assignAnswers);
+    if (selfDups.length > 0) {
+      const first = selfDups[0];
+      showNotice(
+        `ตรวจพบว่าคำตอบข้อที่ ${first.taskA + 1} และข้อที่ ${first.taskB + 1} มีข้อความซ้ำกันถึง ${first.similarity}%\nกรุณาพิมพ์คำตอบให้ตรงกับคำถามแต่ละข้อ ห้ามพิมพ์คำตอบเดิมซ้ำกันครับ`,
+        'คำตอบซ้ำกันภายในใบงาน'
+      );
+      return;
+    }
     setAssignSaveBusy(true);
     const normId = normalizeStdId(currentStudent.id);
     const answersObj: Record<string, string> = {};
@@ -1106,7 +1133,22 @@ export default function App() {
     () => records.filter((r) => r && (r.stdId || r.stdName || r.lessonTitle || r.lessontitle)),
     [records]
   );
+const duplicateReportMap = useMemo(
+    () => buildDuplicateSummaryMap(validRecords),
+    [validRecords]
+  );
 
+  const currentStudentLessonRecord = useMemo(() => {
+    if (!currentStudent || !currentLesson) return null;
+    const normId = normalizeStdId(currentStudent.id);
+    return (
+      records.find(
+        (r) =>
+          normalizeStdId(r.stdId || r.stdid) === normId &&
+          String(r.lessonId || '').trim() === currentLesson.id
+      ) || null
+    );
+  }, [records, currentStudent, currentLesson]);
   const ungradedCount = useMemo(
     () => validRecords.filter((r) => hasStudentSubmittedAssignment(r) && getRecordAssignmentScore(r) === null).length,
     [validRecords]
@@ -2893,7 +2935,33 @@ export default function App() {
                         ไม่อนุญาตให้กด Copy / Paste (Ctrl+V / คลิกขวาวาง / ลากวาง) ลงในช่องใบงาน เพื่อให้นักศึกษาได้อ่านทำความเข้าใจและเรียบเรียงคำตอบด้วยตนเองครับ
                       </div>
                     </div>
-
+{(() => {
+                      const gradedScore = currentStudentLessonRecord
+                        ? getRecordAssignmentScore(currentStudentLessonRecord)
+                        : null;
+                      const alreadySub = currentStudentLessonRecord
+                        ? hasStudentSubmittedAssignment(currentStudentLessonRecord)
+                        : false;
+                      if (gradedScore !== null) {
+                        return (
+                          <div className="paste-warning-alert" style={{ background: '#ECFDF5', borderColor: '#A7F3D0', color: '#065F46' }}>
+                            <span>
+                              <i className="fa-solid fa-lock"></i> <strong>ใบงานนี้คุณครูตรวจให้คะแนนแล้ว ({gradedScore}/10 คะแนน)</strong> ระบบล็อคช่องคำตอบเพื่อป้องกันการเขียนทับคะแนนเดิมครับ
+                            </span>
+                          </div>
+                        );
+                      }
+                      if (alreadySub) {
+                        return (
+                          <div className="paste-warning-alert" style={{ background: '#FFF7EA', borderColor: '#F7D6B5', color: '#8C5319' }}>
+                            <span>
+                              <i className="fa-solid fa-triangle-exclamation"></i> <strong>คุณเคยส่งใบงานนี้ไปแล้ว</strong> หากแก้ไขและกดส่งใหม่ ระบบจะบันทึกทับคำตอบเดิมครับ
+                            </span>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                     {pasteWarningCount > 0 && (
                       <div className="paste-warning-alert">
                         <span>
@@ -2922,6 +2990,7 @@ export default function App() {
                           <div className="fb-comment-box">
                             <textarea
                               autoComplete="off"
+                              readOnly={currentStudentLessonRecord !== null && getRecordAssignmentScore(currentStudentLessonRecord) !== null}
                               spellCheck={false}
                               placeholder={`พิมพ์คำตอบข้อที่ ${index + 1} ด้วยตนเองที่นี่ (ห้ามวางข้อความ)...`}
                               value={val}
@@ -4853,7 +4922,90 @@ export default function App() {
           )}
         </div>
       )}
+{duplicateLessonNotice && (
+        <div
+          className="modal active"
+          style={{ zIndex: 2900 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDuplicateLessonNotice(null);
+          }}
+        >
+          <div className="modal-content" style={{ maxWidth: '470px', padding: '24px 20px' }}>
+            <h3 style={{ color: 'var(--warning)', marginBottom: '8px' }}>
+              <i className="fa-solid fa-triangle-exclamation"></i> คุณเคยเข้าเรียนและส่งใบงานนี้ไปแล้ว
+            </h3>
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-body)', lineHeight: 1.6, marginBottom: '12px' }}>
+              <strong>{duplicateLessonNotice.lesson.title}</strong> ({duplicateLessonNotice.lesson.session})
+            </p>
+            <div
+              style={{
+                background: '#FFFBF7',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: '12px',
+                padding: '12px',
+                fontSize: '0.85rem',
+                marginBottom: '16px',
+                lineHeight: 1.7,
+              }}
+            >
+              <div>
+                • ส่งงานเมื่อ: <strong>{duplicateLessonNotice.record.attendedAt || '-'}</strong>
+              </div>
+              <div>
+                • คะแนนใบงาน:{' '}
+                <strong>
+                  {getRecordAssignmentScore(duplicateLessonNotice.record) !== null
+                    ? `${getRecordAssignmentScore(duplicateLessonNotice.record)}/10 คะแนน (ครูตรวจแล้ว)`
+                    : 'ส่งงานแล้ว (รอครูตรวจ)'}
+                </strong>
+              </div>
+              <div>
+                • คะแนนสอบสูงสุด:{' '}
+                <strong>{duplicateLessonNotice.record.bestQuizScore || 0}/10 คะแนน</strong>{' '}
+                (ใช้สิทธิ์สอบไปแล้ว {duplicateLessonNotice.record.quizAttempts || 0}/2 ครั้ง)
+              </div>
+            </div>
 
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {(Number(duplicateLessonNotice.record.quizAttempts) || 0) < 2 && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ background: 'var(--success)' }}
+                  onClick={() => {
+                    setDuplicateLessonNotice(null);
+                    setMatchingCompleted(true);
+                    setQuizSelected({});
+                    navigate('view-step-quiz');
+                  }}
+                >
+                  <i className="fa-solid fa-pen-to-square"></i> ข้ามไปทำแบบทดสอบครั้งที่{' '}
+                  {(Number(duplicateLessonNotice.record.quizAttempts) || 0) + 1} ทันที
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  setDuplicateLessonNotice(null);
+                  setReadLiked(false);
+                  navigate('view-step-read');
+                  startReadingPage(0);
+                }}
+              >
+                <i className="fa-solid fa-book-open"></i> เข้าไปอ่านทบทวนเนื้อหา / ดูใบงานเดิม
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setDuplicateLessonNotice(null)}
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {noticeDialog && (
         <div
           className="modal active"
