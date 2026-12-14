@@ -6,7 +6,11 @@ import type {
   PerTaskGradeResult,
   StudentRecord,
 } from '../types/classroom';
-import { postCloudPayloadWithResponse } from './cloudSync';
+import {
+  DEFAULT_CMS_SETTINGS,
+  loadCmsSettings,
+  postCloudPayloadWithResponse,
+} from './cloudSync';
 
 const THAI_MONTH_MAP: Record<string, number> = {
   'ม.ค.': 1,
@@ -144,6 +148,7 @@ export function gradeWithKeywordsLocal(
   const perTask: PerTaskGradeResult[] = [];
   const allMatched: string[] = [];
   const allMissing: string[] = [];
+  const taskFeedbackParts: string[] = [];
 
   const taskMax = tasks.length > 0 ? Number((10 / tasks.length).toFixed(2)) : 10;
   let totalRaw = 0;
@@ -161,9 +166,10 @@ export function gradeWithKeywordsLocal(
         maxScore: taskMax,
         matchedKeywords: [],
         missingKeywords: keywords,
-        comment: 'ยังไม่ได้ตอบข้อนี้',
+        comment: 'ยังไม่ได้ตอบข้อนี้ค่ะ',
       });
       allMissing.push(...keywords);
+      taskFeedbackParts.push(`ข้อ ${idx + 1} ยังไม่ได้ตอบค่ะ`);
       return;
     }
 
@@ -176,9 +182,10 @@ export function gradeWithKeywordsLocal(
         maxScore: taskMax,
         matchedKeywords: [],
         missingKeywords: keywords,
-        comment: 'คำตอบสั้นเกินไปหรือยังไม่ตรงประเด็น ควรอธิบายเพิ่มเติม',
+        comment: 'คำตอบสั้นเกินไปหรือยังไม่ตรงประเด็น ควรอธิบายเพิ่มเติมนะคะ',
       });
       allMissing.push(...keywords);
+      taskFeedbackParts.push(`ข้อ ${idx + 1} คำตอบสั้นเกินไป ควรอธิบายเพิ่มเติมนะคะ`);
       return;
     }
 
@@ -186,14 +193,16 @@ export function gradeWithKeywordsLocal(
       const lengthFactor = ans.length >= 60 ? 0.9 : ans.length >= 25 ? 0.78 : 0.65;
       const sc = Number((taskMax * lengthFactor).toFixed(2));
       totalRaw += sc;
+      const cmt = ans.length >= 40 ? 'ตอบได้ครบถ้วนดีค่ะ' : 'ควรขยายความรายละเอียดเพิ่มเติมนะคะ';
       perTask.push({
         taskIndex: idx,
         score: sc,
         maxScore: taskMax,
         matchedKeywords: [],
         missingKeywords: [],
-        comment: ans.length >= 40 ? 'ตอบได้ครบถ้วนดี' : 'ควรขยายความรายละเอียดเพิ่มเติม',
+        comment: cmt,
       });
+      taskFeedbackParts.push(`ข้อ ${idx + 1} ${cmt}`);
       return;
     }
 
@@ -221,18 +230,25 @@ export function gradeWithKeywordsLocal(
     const sc = Number((taskMax * scoreRatio).toFixed(2));
     totalRaw += sc;
 
+    let taskComment = '';
+    if (missing.length === 0) {
+      taskComment = 'ตอบได้ตรงประเด็นครบถ้วนดีมากค่ะ';
+      taskFeedbackParts.push(`ข้อ ${idx + 1} ตอบได้ครบถ้วนดีมากค่ะ`);
+    } else if (matched.length > 0) {
+      taskComment = `ตอบได้ตรงประเด็นเรื่อง ${matched.slice(0, 2).join(', ')} แล้ว (เสริมเรื่อง ${missing.slice(0, 2).join(', ')} จะดีมากค่ะ)`;
+      taskFeedbackParts.push(`ข้อ ${idx + 1} ได้ใจความแล้ว ควรเสริมเรื่อง ${missing.slice(0, 2).join(', ')}`);
+    } else {
+      taskComment = 'ยังไม่พบคำสำคัญตามบทเรียน ควรทบทวนเนื้อหาเพิ่มเติมนะคะ';
+      taskFeedbackParts.push(`ข้อ ${idx + 1} ยังไม่ตรงประเด็น ควรทบทวนเรื่อง ${missing.slice(0, 2).join(', ')}`);
+    }
+
     perTask.push({
       taskIndex: idx,
       score: sc,
       maxScore: taskMax,
       matchedKeywords: matched,
       missingKeywords: missing,
-      comment:
-        missing.length === 0
-          ? 'ตอบตรงประเด็นครบถ้วน'
-          : matched.length > 0
-            ? `ได้ใจความหลักแล้ว (เสริมเพิ่มเติมเรื่อง: ${missing.slice(0, 2).join(', ')})`
-            : 'ยังไม่พบคำสำคัญตามบทเรียน ควรทบทวนเนื้อหาเพิ่มเติม',
+      comment: taskComment,
     });
   });
 
@@ -245,22 +261,20 @@ export function gradeWithKeywordsLocal(
 
   const uniqueMatched = Array.from(new Set(allMatched));
   const uniqueMissing = Array.from(new Set(allMissing));
+  const detailText = taskFeedbackParts.join(' | ');
 
   let feedback = '';
   if (finalScore >= 8.5) {
-    feedback = 'ดีมาก! ตอบคำถามได้ครอบคลุมประเด็นสำคัญของบทเรียนครบถ้วน';
+    feedback = `คุณครูตรวจแล้วเก่งมากค่ะ! ตอบคำถามได้ครอบคลุมประเด็นสำคัญของบทเรียนครบถ้วน (${detailText}) รักษาความตั้งใจแบบนี้ต่อไปนะคะ`;
   } else if (finalScore >= 7) {
-    feedback =
-      uniqueMissing.length > 0
-        ? `ทำได้ดี ตรงตามเกณฑ์ (หากเสริมประเด็น ${uniqueMissing.slice(0, 2).join(', ')} จะสมบูรณ์ยิ่งขึ้น)`
-        : 'ตอบได้ตรงประเด็นตามเกณฑ์ที่กำหนด';
+    feedback = `คุณครูตรวจแล้วทำได้ดีค่ะ (${detailText}) หากเสริมประเด็นที่ขาดอีกเล็กน้อยจะสมบูรณ์ยิ่งขึ้นนะคะ`;
   } else if (finalScore >= 5) {
     feedback =
       timing === 'late'
-        ? `ส่งงานย้อนหลัง (เกณฑ์คะแนน 5-7) เนื้อหาพอใช้ ควรเพิ่มเติมเรื่อง ${uniqueMissing.slice(0, 2).join(', ') || 'รายละเอียดให้ครบทุกข้อ'}`
-        : `พอใช้ ยังขาดประเด็นสำคัญบางส่วน (${uniqueMissing.slice(0, 3).join(', ') || 'ควรอธิบายให้ละเอียดขึ้น'})`;
+        ? `ส่งงานย้อนหลัง (เกณฑ์คะแนน 5-7 คะแนน) เนื้อหาพอใช้ค่ะ (${detailText}) ครั้งหน้าส่งให้ตรงกำหนดและอธิบายเพิ่มอีกนิดนะคะ`
+        : `คุณครูตรวจแล้วพอใช้ค่ะ (${detailText}) ลองทบทวนอินโฟกราฟิกแล้วเติมประเด็นที่ขาดเพิ่มนะคะ`;
   } else {
-    feedback = 'คำตอบยังไม่ถูกต้องหรือสั้นเกินไป กรุณาทบทวนอินโฟกราฟิกแล้วตอบให้ครบทุกประเด็นครับ';
+    feedback = `คำตอบยังไม่ถูกต้องหรือสั้นเกินไปค่ะ (${detailText}) รบกวนนักศึกษาทบทวนอินโฟกราฟิกแล้วเรียบเรียงคำตอบให้ตรงคำถามมากขึ้นนะคะ คุณครูเป็นกำลังใจให้ค่ะ`;
   }
 
   const confidence: 'high' | 'medium' | 'low' =
@@ -306,12 +320,14 @@ export async function evaluateAssignmentWithAi(
   const tasks = lesson.assignmentTasks || [];
   const rubrics = getLessonAssignmentRubrics(lesson);
   const answersMap = extractStudentAnswersMap(record);
+  const cms = loadCmsSettings();
 
   const payload = {
     lessonId: lesson.id,
     lessonTitle: `${lesson.code} ${lesson.title}`,
     session: lesson.session,
     submissionTiming: localBaseline.submissionTiming,
+    stylePrompt: cms.aiStylePrompt || DEFAULT_CMS_SETTINGS.aiStylePrompt,
     tasks: tasks.map((t, idx) => ({
       taskIndex: idx,
       question: t,
