@@ -112,6 +112,7 @@ export interface CmsSettings {
   readSecondsPerPage: number;
   deletedLessonIds: string[];
   aiAutoGradeOnSubmit?: boolean;
+  aiStylePrompt?: string;
   updatedAt?: string;
 }
 
