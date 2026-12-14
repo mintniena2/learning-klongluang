@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { InClassModal } from './components/InClassModal';
 import { TeacherCmsModal } from './components/TeacherCmsModal';
 import { TrashModal } from './components/TrashModal';
+import { TopLeaderboardSlider } from './components/TopLeaderboardSlider';
 import { getLessonMatchingPairs, isFlipGameLesson } from './data/coursesData';
 import type {
   AiGradeResult,
@@ -2309,7 +2310,7 @@ const runAiGradeForSelectedRows = async () => {
                     )}
                   </div>
                 </section>
-
+<TopLeaderboardSlider courses={courses} records={validRecords} />
                 <section className="news-board-card">
                   <div className="news-board-header">
                     <i className="fa-solid fa-bullhorn" style={{ color: '#B95D78', fontSize: '1.1rem' }}></i>
