@@ -1,4 +1,11 @@
+### ไฟล์ที่ 4/4: `src/App.tsx` *(วางทับทั้งหมด 100%)*
+*(เชื่อมหน้าต่าง `InClassModal` นำเข้า Excel / วางตาราง + ป๊อปอัปล็อคสนิท + ระบบ AI + ระบบเตือนทำใบงานซ้ำครบถ้วน)*
+
+⚠️ **เช็กก่อนวางในหน้า GitHub Edit:** กด **`Ctrl + A` > `Delete`** จนเหลือบรรทัด `1` ว่างเปล่า แล้วกดปุ่ม **Copy** มุมขวาบนของกล่องโค้ดนี้ไปวางแค่ **1 ครั้ง** นะครับ
+
+```tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { InClassModal } from './components/InClassModal';
 import { TeacherCmsModal } from './components/TeacherCmsModal';
 import { TrashModal } from './components/TrashModal';
 import { getLessonMatchingPairs, isFlipGameLesson } from './data/coursesData';
@@ -391,16 +398,9 @@ export default function App() {
   const attScoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inClassOpen, setInClassOpen] = useState(false);
-  const [inClassAuthed, setInClassAuthed] = useState(false);
-  const [inClassPwd, setInClassPwd] = useState('');
-  const [inClassLessonId, setInClassLessonId] = useState('');
-  const [inClassStdId, setInClassStdId] = useState('');
-  const [inClassStdName, setInClassStdName] = useState('');
-  const [inClassScore, setInClassScore] = useState('');
-  const [inClassNote, setInClassNote] = useState('');
-  const [inClassStatusMsg, setInClassStatusMsg] = useState('');
-  const [inClassBusy, setInClassBusy] = useState(false);
-  const inClassScoreInputRef = useRef<HTMLInputElement | null>(null);
+  const [inClassInitLessonId, setInClassInitLessonId] = useState('');
+  const [inClassInitStdId, setInClassInitStdId] = useState('');
+  const [inClassInitStdName, setInClassInitStdName] = useState('');
 
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [cmsModalOpen, setCmsModalOpen] = useState(false);
@@ -1719,111 +1719,42 @@ export default function App() {
   };
 
   const openInClassModal = (fromLogin = false) => {
-    setInClassAuthed(false);
-    setInClassPwd('');
-    setInClassStatusMsg('');
     if (fromLogin && currentLesson) {
-      setInClassLessonId(currentLesson.id);
-      setInClassStdId(lessonStdId);
-      setInClassStdName(lessonStdName);
+      setInClassInitLessonId(currentLesson.id);
+      setInClassInitStdId(lessonStdId);
+      setInClassInitStdName(lessonStdName);
     } else {
       const firstLesson = courses[currentLevel]?.[0] || courses['m-ton'][0];
-      setInClassLessonId(firstLesson ? firstLesson.id : '');
-      setInClassStdId('');
-      setInClassStdName('');
+      setInClassInitLessonId(firstLesson ? firstLesson.id : '');
+      setInClassInitStdId('');
+      setInClassInitStdName('');
     }
-    setInClassScore('');
-    setInClassNote('');
     setInClassOpen(true);
   };
 
-  const verifyInClassPwd = async () => {
-    if (inClassPwd.trim() !== '954803') {
-      showNotice('รหัสผ่านคุณครูไม่ถูกต้อง!');
-      return;
-    }
-    setInClassAuthed(true);
-    await syncFromCloud(false);
-  };
+  const handleUpsertInClassRecords = async (
+    newOrUpdated: StudentRecord[],
+    onProgress?: (done: number, total: number) => void
+  ) => {
+    const incomingMap = new Map<string, StudentRecord>();
+    newOrUpdated.forEach((rec) => incomingMap.set(getRecordTrashKey(rec), rec));
 
-  const saveInClassScore = async () => {
-    const idCheck = validateStudentId(inClassStdId);
-    if (!idCheck.valid) {
-      showNotice(idCheck.error, 'รหัสนักศึกษาไม่ถูกต้อง');
-      return;
-    }
-    if (!inClassStdName.trim()) {
-      showNotice('กรุณากรอกชื่อ-นามสกุลให้ครบถ้วน');
-      return;
-    }
-    if (inClassScore === '' || isNaN(Number(inClassScore)) || Number(inClassScore) < 0 || Number(inClassScore) > 20) {
-      showNotice('กรุณากรอกคะแนนในชั้นเรียนเป็นตัวเลขระหว่าง 0 ถึง 20');
-      return;
-    }
-
-    let targetLesson: Lesson | undefined;
-    let targetLevel: CourseLevel = currentLevel;
-    for (const lvl of ['m-ton', 'm-ปลาย'] as CourseLevel[]) {
-      const found = (courses[lvl] || []).find((l) => l.id === inClassLessonId);
-      if (found) {
-        targetLesson = found;
-        targetLevel = lvl;
-        break;
+    const updatedExisting = records.map((r) => {
+      const hit = incomingMap.get(getRecordTrashKey(r));
+      if (hit) {
+        incomingMap.delete(getRecordTrashKey(r));
+        return hit;
       }
-    }
-    if (!targetLesson) {
-      showNotice('ไม่พบข้อมูลบทเรียนที่เลือก');
-      return;
-    }
-
-    setInClassBusy(true);
-    const stdId = idCheck.clean;
-    const stdName = inClassStdName.trim();
-    const totalScore = Number(inClassScore);
-    const quizPart = Number((totalScore / 2).toFixed(2));
-    const assignPart = Number((totalScore - quizPart).toFixed(2));
-    const isPassed = totalScore >= 10;
-    const existingTermAtt = getTermAttendanceScore(stdId, records);
-    const feedbackText = inClassNote.trim() ? `เรียนในชั้นเรียน (${inClassNote.trim()})` : 'เรียนในชั้นเรียน';
-    const attendedTime = new Date().toLocaleString('th-TH') + ' (ในชั้นเรียน)';
-    const normId = normalizeStdId(stdId);
-
-    const existingIdx = records.findIndex(
-      (r) => normalizeStdId(r.stdId || r.stdid) === normId && String(r.lessonId || r.lessonid || '').trim() === targetLesson!.id
-    );
-
-    const newRec: StudentRecord = {
-      stdId,
-      stdName,
-      level: targetLevel,
-      lessonId: targetLesson.id,
-      courseCode: targetLesson.code,
-      session: targetLesson.session,
-      lessonTitle: `${targetLesson.title} (${targetLesson.code})`,
-      attendedAt: attendedTime,
-      quizAttempts: 2,
-      bestQuizScore: quizPart,
-      quizPassed: isPassed,
-      assignmentAnswers: { inClass: true, classroomScore: totalScore },
-      assignmentScore: assignPart,
-      teacherFeedback: feedbackText,
-      ...(existingTermAtt !== null ? { termAttendanceScore: existingTermAtt } : {}),
-    };
-
-    const nextRecords =
-      existingIdx >= 0 ? records.map((r, i) => (i === existingIdx ? newRec : r)) : [...records, newRec];
+      return r;
+    });
+    const nextRecords = [...updatedExisting, ...Array.from(incomingMap.values())];
     setRecords(nextRecords);
     saveCachedRecords(nextRecords);
-    await syncToCloud(newRec);
 
-    setInClassBusy(false);
-    setInClassStatusMsg(
-      `บันทึกคะแนนในชั้นเรียนของ ${stdName} (${stdId}) จำนวน ${totalScore}/20 คะแนน ลงชีตเรียบร้อยแล้ว`
-    );
-    setInClassStdId('');
-    setInClassStdName('');
-    setInClassScore('');
-    setInClassNote('');
+    for (let i = 0; i < newOrUpdated.length; i++) {
+      onProgress?.(i + 1, newOrUpdated.length);
+      await syncToCloud(newOrUpdated[i]);
+    }
   };
 
   const setCloudMaintenance = async (enabled: boolean, customMessage?: string) => {
@@ -2225,7 +2156,9 @@ export default function App() {
                 <section className="gemini-hero-card">
                   <div className="gemini-hero-left">
                     <div>
-                      <p className="gemini-hero-eyebrow">ปีการศึกษา 2569 · ภาคเรียนที่ 2</p>
+                      <p className="gemini-hero-eyebrow">
+                        <i className="fa-solid fa-microchip"></i> Smart Classroom · ปีการศึกษา 2569 ภาคเรียนที่ 2
+                      </p>
                       <h1 className="gemini-hero-title">ห้องเรียนออนไลน์ ศูนย์การเรียนชุมชน</h1>
                       <p className="gemini-hero-desc">
                         ระบบการเรียนรู้ครบวงจร เช็คชื่อเข้าเรียนอัตโนมัติ ศึกษาเนื้อหาและอินโฟกราฟิก
@@ -2361,10 +2294,10 @@ export default function App() {
                   <div className="inclass-strip">
                     <span style={{ fontSize: '0.84rem', color: 'var(--text-body)' }}>
                       <i className="fa-solid fa-key" style={{ color: 'var(--pastel-purple)' }}></i>{' '}
-                      <strong>สำหรับผู้เข้าเรียนในชั้นเรียน:</strong> คุณครูสามารถเปิดหน้าต่างกรอกคะแนนในคาบเรียนได้จากตรงนี้ทันที
+                      <strong>สำหรับผู้เข้าเรียนในชั้นเรียน:</strong> คุณครูสามารถเปิดหน้าต่างกรอกคะแนนหรือนำเข้า Excel ได้จากตรงนี้ทันที
                     </span>
                     <button type="button" className="btn btn-sm" onClick={() => openInClassModal(false)}>
-                      <i className="fa-solid fa-key"></i> กรอกคะแนนสำหรับเรียนในชั้นเรียน
+                      <i className="fa-solid fa-file-excel"></i> กรอก / นำเข้าคะแนนในชั้นเรียน
                     </button>
                   </div>
                 </section>
@@ -2437,7 +2370,7 @@ export default function App() {
                       <strong>สำหรับเรียนในชั้นเรียน</strong> (สำหรับนักศึกษาที่เรียนในคาบกับครู)
                     </span>
                     <button type="button" className="btn btn-sm" onClick={() => openInClassModal(false)}>
-                      <i className="fa-solid fa-key"></i> ครูกรอกคะแนนในชั้นเรียน
+                      <i className="fa-solid fa-file-excel"></i> ครูกรอก / นำเข้าคะแนนในชั้นเรียน
                     </button>
                   </div>
                 </div>
@@ -3525,7 +3458,7 @@ export default function App() {
                         className="btn btn-sm btn-outline"
                         onClick={() => openInClassModal(false)}
                       >
-                        <i className="fa-solid fa-chalkboard-user"></i> คะแนนในชั้นเรียน
+                        <i className="fa-solid fa-file-excel"></i> คะแนนในชั้นเรียน / นำเข้า Excel
                       </button>
                       <button type="button" className="btn btn-sm btn-outline" onClick={() => syncFromCloud(true)}>
                         <i className="fa-solid fa-arrows-rotate"></i> ซิงค์ข้อมูลล่าสุด
@@ -3569,7 +3502,7 @@ export default function App() {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/ข้อสอบ/การล็อคครั้งเรียนได้จากหน้านี้ทั้งหมด
+                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหาได้จากหน้านี้ทั้งหมด
                   </p>
 
                   <div className="teacher-metrics-grid">
@@ -4460,227 +4393,23 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: IN-CLASS SCORING (LOCKED) */}
-          {inClassOpen && (
-            <div className="modal active">
-              <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
-                    <i className="fa-solid fa-chalkboard-user"></i> สำหรับเรียนในชั้นเรียน
-                  </h3>
-                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setInClassOpen(false)}>
-                    <i className="fa-solid fa-xmark"></i> ปิด
-                  </button>
-                </div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                  บันทึกคะแนนสำหรับนักศึกษาที่เข้าเรียนในชั้นเรียนกับครู (นำไปคำนวณเหมือนใบงานและแบบทดสอบ)
-                </p>
-
-                {!inClassAuthed ? (
-                  <div>
-                    <div className="input-group">
-                      <label>กรอกรหัสผ่านคุณครูเพื่อเปิดช่องกรอกคะแนน</label>
-                      <input
-                        type="password"
-                        value={inClassPwd}
-                        onChange={(e) => setInClassPwd(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') verifyInClassPwd();
-                        }}
-                        placeholder="กรอกรหัสผ่านคุณครู"
-                      />
-                    </div>
-                    <div className="modal-actions-row">
-                      <button type="button" className="btn btn-secondary" onClick={() => setInClassOpen(false)}>
-                        ยกเลิก
-                      </button>
-                      <button type="button" className="btn" onClick={verifyInClassPwd}>
-                        <i className="fa-solid fa-unlock"></i> ยืนยันรหัสผ่าน
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    {inClassStatusMsg && (
-                      <div
-                        style={{
-                          background: 'var(--success-bg)',
-                          color: '#065F46',
-                          border: '1px solid #A7F3D0',
-                          padding: '10px 12px',
-                          borderRadius: '10px',
-                          fontSize: '0.85rem',
-                          marginBottom: '12px',
-                        }}
-                      >
-                        <i className="fa-solid fa-circle-check"></i> {inClassStatusMsg}
-                      </div>
-                    )}
-
-                    <div className="input-group">
-                      <label>รายวิชา และครั้งที่เรียน</label>
-                      <select value={inClassLessonId} onChange={(e) => setInClassLessonId(e.target.value)}>
-                        {(['m-ton', 'm-ปลาย'] as CourseLevel[]).map((lvl) => (
-                          <optgroup key={lvl} label={lvl === 'm-ton' ? 'ระดับ ม.ต้น' : 'ระดับ ม.ปลาย'}>
-                            {(courses[lvl] || []).map((l) => (
-                              <option key={l.id} value={l.id}>
-                                {l.code} {l.title} - {l.session}
-                                {l.isLocked ? ' (ล็อคออนไลน์)' : ''}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
-                    </div>
-
-                    <StudentQuickLookup
-                      students={uniqueStudentsList}
-                      getExtraBadge={(sid) => {
-                        const norm = normalizeStdId(sid);
-                        const existing = records.find(
-                          (r) =>
-                            normalizeStdId(r.stdId || r.stdid) === norm &&
-                            String(r.lessonId || r.lessonid || '').trim() === inClassLessonId
-                        );
-                        if (!existing) return null;
-                        const qSc = Number(existing.bestQuizScore) || 0;
-                        const aSc = getRecordAssignmentScore(existing) ?? 0;
-                        return `ในคาบนี้: ${qSc + aSc}/20`;
-                      }}
-                      onSelectStudent={(u) => {
-                        setInClassStdId(sanitizeStudentIdInput(u.stdId));
-                        setInClassStdName(u.stdName);
-                        const norm = normalizeStdId(u.stdId);
-                        const existing = records.find(
-                          (r) =>
-                            normalizeStdId(r.stdId || r.stdid) === norm &&
-                            String(r.lessonId || r.lessonid || '').trim() === inClassLessonId
-                        );
-                        if (existing) {
-                          const qSc = Number(existing.bestQuizScore) || 0;
-                          const aSc = getRecordAssignmentScore(existing);
-                          if (aSc !== null) {
-                            setInClassScore(String(qSc + aSc));
-                          } else {
-                            setInClassScore('');
-                          }
-                        } else {
-                          setInClassScore('');
-                        }
-                        setTimeout(() => inClassScoreInputRef.current?.focus(), 50);
-                      }}
-                      onUseNewId={(newId) => {
-                        setInClassStdId(sanitizeStudentIdInput(newId));
-                        setInClassStdName('');
-                        setInClassScore('');
-                      }}
-                    />
-
-                    <div className="input-group">
-                      <label>รหัสนักศึกษา (พิมพ์ครบ 10 หลักเพื่อดึงชื่ออัตโนมัติได้ทันที)</label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={10}
-                        value={inClassStdId}
-                        onChange={(e) => {
-                          const cleanVal = sanitizeStudentIdInput(e.target.value);
-                          setInClassStdId(cleanVal);
-                          if (cleanVal.length === 10) {
-                            const norm = normalizeStdId(cleanVal);
-                            const hit = uniqueStudentsList.find((u) => normalizeStdId(u.stdId) === norm);
-                            if (hit) {
-                              setInClassStdName(hit.stdName);
-                              const existing = records.find(
-                                (r) =>
-                                  normalizeStdId(r.stdId || r.stdid) === norm &&
-                                  String(r.lessonId || r.lessonid || '').trim() === inClassLessonId
-                              );
-                              if (existing) {
-                                const qSc = Number(existing.bestQuizScore) || 0;
-                                const aSc = getRecordAssignmentScore(existing);
-                                if (aSc !== null) setInClassScore(String(qSc + aSc));
-                              }
-                              setTimeout(() => inClassScoreInputRef.current?.focus(), 50);
-                            }
-                          }
-                        }}
-                        placeholder="เช่น 6912345678"
-                      />
-                      {renderStdIdValidationHint(inClassStdId)}
-                    </div>
-
-                    <div className="input-group">
-                      <label>ชื่อ - นามสกุล นักศึกษา</label>
-                      <input
-                        type="text"
-                        value={inClassStdName}
-                        onChange={(e) => setInClassStdName(e.target.value)}
-                        placeholder="ชื่อ นามสกุล จริง"
-                      />
-                    </div>
-
-                    <div className="input-group">
-                      <label>คะแนนในชั้นเรียน (เต็ม 20 คะแนน)</label>
-                      <input
-                        ref={inClassScoreInputRef}
-                        type="number"
-                        min={0}
-                        max={20}
-                        step={0.5}
-                        value={inClassScore}
-                        onChange={(e) => setInClassScore(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !inClassBusy) saveInClassScore();
-                        }}
-                        placeholder="กรอกคะแนน 0 - 20"
-                      />
-                      <small style={{ display: 'block', marginTop: '5px', color: 'var(--pastel-purple)', fontSize: '0.8rem' }}>
-                        {inClassScore === '' ||
-                        isNaN(Number(inClassScore)) ||
-                        Number(inClassScore) < 0 ||
-                        Number(inClassScore) > 20
-                          ? 'ระบบจะแบ่งคะแนนเทียบเท่าแบบทดสอบ (10) + ใบงาน (10) เพื่อนำไปคำนวณรวมปลายภาคอัตโนมัติ'
-                          : (() => {
-                              const total = Number(inClassScore);
-                              const quizPart = Number((total / 2).toFixed(2));
-                              const assignPart = Number((total - quizPart).toFixed(2));
-                              return `ระบบจะบันทึกเทียบเท่า: แบบทดสอบ ${quizPart}/10 + ใบงาน ${assignPart}/10 = รวม ${total}/20 คะแนน`;
-                            })()}
-                      </small>
-                    </div>
-
-                    <div className="input-group">
-                      <label>หมายเหตุ / คำแนะนำเพิ่มเติม (ไม่บังคับ)</label>
-                      <input
-                        type="text"
-                        value={inClassNote}
-                        onChange={(e) => setInClassNote(e.target.value)}
-                        placeholder="เช่น ตั้งใจเรียนดีมาก (ค่าเริ่มต้น: เรียนในชั้นเรียน)"
-                      />
-                    </div>
-
-                    <div className="modal-actions-row">
-                      <button type="button" className="btn btn-secondary" onClick={() => setInClassOpen(false)}>
-                        ปิดหน้าต่าง
-                      </button>
-                      <button type="button" className="btn" disabled={inClassBusy} onClick={saveInClassScore}>
-                        {inClassBusy ? (
-                          <>
-                            <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลงชีต...
-                          </>
-                        ) : (
-                          <>
-                            <i className="fa-solid fa-cloud-arrow-up"></i> บันทึกคะแนนในชั้นเรียนลงชีต
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {/* MODAL: IN-CLASS + EXCEL IMPORTER */}
+          <InClassModal
+            isOpen={inClassOpen}
+            onClose={() => setInClassOpen(false)}
+            courses={courses}
+            currentLevel={currentLevel}
+            initialLessonId={inClassInitLessonId}
+            initialStdId={inClassInitStdId}
+            initialStdName={inClassInitStdName}
+            records={records}
+            uniqueStudentsList={uniqueStudentsList}
+            onRefreshCloud={async () => {
+              await syncFromCloud(false);
+            }}
+            onUpsertRecords={handleUpsertInClassRecords}
+            onAlert={showNotice}
+          />
 
           <TrashModal
             isOpen={trashModalOpen}
