@@ -64,6 +64,15 @@ interface ConfirmDialogState {
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
 }
+interface SelectedAiReviewItem {
+  key: string;
+  record: StudentRecord;
+  oldScore: number | null;
+  newScore: string;
+  feedback: string;
+  ai: AiGradeResult;
+  include: boolean;
+}
 
 function shuffleList<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -379,6 +388,11 @@ export default function App() {
   const [batchGradingBusy, setBatchGradingBusy] = useState(false);
   const [batchProgressText, setBatchProgressText] = useState('');
   const [batchSuggestions, setBatchSuggestions] = useState<
+  const [selectedAiModalOpen, setSelectedAiModalOpen] = useState(false);
+  const [selectedAiBusy, setSelectedAiBusy] = useState(false);
+  const [selectedAiProgress, setSelectedAiProgress] = useState('');
+  const [selectedAiItems, setSelectedAiItems] = useState<SelectedAiReviewItem[]>([]);
+  const [selectedAiSkippedCount, setSelectedAiSkippedCount] = useState(0);  
     Record<string, { record: StudentRecord; ai: AiGradeResult }>
   >({});
 
@@ -1606,7 +1620,110 @@ export default function App() {
     setBatchGradingBusy(false);
     showNotice(`บันทึกคะแนนจาก AI ทั้งหมด ${toSync.length} รายการลงฐานข้อมูลเรียบร้อยแล้ว!`, 'บันทึกสำเร็จ');
   };
+const runAiGradeForSelectedRows = async () => {
+    const chosenRecords = filteredTeacherRecords.filter((r) =>
+      selectedTrashKeys.includes(getRecordTrashKey(r))
+    );
+    if (chosenRecords.length === 0) return;
 
+    const eligible = chosenRecords.filter((r) => hasStudentSubmittedAssignment(r));
+    const skippedCount = chosenRecords.length - eligible.length;
+
+    if (eligible.length === 0) {
+      showNotice(
+        'รายการที่ติ๊กเลือกยังไม่มีคำตอบใบงานออนไลน์ให้ AI ตรวจค่ะ (เช่น ยังไม่ส่งงาน หรือเป็นคะแนนเรียนในชั้นเรียน)',
+        'ไม่สามารถตรวจได้'
+      );
+      return;
+    }
+
+    setSelectedAiSkippedCount(skippedCount);
+    setSelectedAiItems([]);
+    setSelectedAiModalOpen(true);
+    setSelectedAiBusy(true);
+
+    const reviewed: SelectedAiReviewItem[] = [];
+    for (let i = 0; i < eligible.length; i++) {
+      const rec = eligible[i];
+      const key = getRecordTrashKey(rec);
+      setSelectedAiProgress(
+        `กำลังให้ AI วิเคราะห์งานที่ ${i + 1} / ${eligible.length} (${rec.stdName || rec.stdId})...`
+      );
+      const lesson = findLessonById(rec.lessonId || rec.lessonid);
+      if (!lesson) continue;
+      const ai = await evaluateAssignmentWithAi(lesson, rec);
+      reviewed.push({
+        key,
+        record: rec,
+        oldScore: getRecordAssignmentScore(rec),
+        newScore: String(ai.score),
+        feedback: ai.feedback,
+        ai,
+        include: true,
+      });
+    }
+
+    setSelectedAiItems(reviewed);
+    setSelectedAiProgress('');
+    setSelectedAiBusy(false);
+  };
+
+  const saveSelectedAiReviews = async () => {
+    const toApply = selectedAiItems.filter((item) => item.include);
+    if (toApply.length === 0) {
+      showNotice('กรุณาติ๊กเลือกอย่างน้อย 1 รายการที่ต้องการบันทึกคะแนน');
+      return;
+    }
+
+    for (const item of toApply) {
+      const num = Number(item.newScore);
+      if (item.newScore === '' || isNaN(num) || num < 0 || num > 10) {
+        showNotice(
+          `คะแนนของ ${item.record.stdName || item.record.stdId} ไม่ถูกต้อง (ต้องอยู่ระหว่าง 0 ถึง 10)`
+        );
+        return;
+      }
+    }
+
+    setSelectedAiBusy(true);
+    const applyMap = new Map(toApply.map((item) => [item.key, item]));
+    const syncedRecords: StudentRecord[] = [];
+
+    const nextRecords = records.map((r) => {
+      const k = getRecordTrashKey(r);
+      const hit = applyMap.get(k);
+      if (hit) {
+        const updated: StudentRecord = {
+          ...r,
+          assignmentScore: Number(hit.newScore),
+          teacherFeedback: hit.feedback.trim(),
+        };
+        syncedRecords.push(updated);
+        return updated;
+      }
+      return r;
+    });
+
+    setRecords(nextRecords);
+    saveCachedRecords(nextRecords);
+
+    for (let i = 0; i < syncedRecords.length; i++) {
+      setSelectedAiProgress(
+        `กำลังบันทึกลง Google Sheets (${i + 1}/${syncedRecords.length})...`
+      );
+      await syncToCloud(syncedRecords[i]);
+    }
+
+    setSelectedAiBusy(false);
+    setSelectedAiProgress('');
+    setSelectedAiModalOpen(false);
+    setSelectedAiItems([]);
+    setSelectedTrashKeys([]);
+    showNotice(
+      `บันทึกคะแนนที่ AI ตรวจใหม่เรียบร้อยทั้งหมด ${syncedRecords.length} รายการลง Google Sheets แล้ว!`,
+      'บันทึกสำเร็จ'
+    );
+  };
   const uniqueStudentsList = useMemo(() => {
     const map: Record<string, { stdId: string; stdName: string }> = {};
     records.forEach((r) => {
@@ -3636,27 +3753,37 @@ export default function App() {
                       }}
                     />
                     {selectedTrashKeys.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: 'var(--danger)' }}
-                        onClick={() => {
-                          const targets = filteredTeacherRecords.filter((r) =>
-                            selectedTrashKeys.includes(getRecordTrashKey(r))
-                          );
-                          setConfirmDialog({
-                            title: 'ย้ายรายการที่เลือกไปถังขยะ',
-                            message: `ต้องการย้ายข้อมูลที่เลือกจำนวน ${targets.length} รายการลงในถังขยะใช่หรือไม่? (ยังสามารถกู้คืนได้จากปุ่ม "ถังขยะ")`,
-                            confirmLabel: `ย้าย ${targets.length} รายการลงถังขยะ`,
-                            danger: true,
-                            onConfirm: () => moveRecordsToTrash(targets),
-                          });
-                        }}
-                      >
-                        <i className="fa-solid fa-trash-can"></i> ย้ายที่เลือกไปถังขยะ ({selectedTrashKeys.length})
-                      </button>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ background: 'var(--pastel-purple)' }}
+                          disabled={selectedAiBusy}
+                          onClick={runAiGradeForSelectedRows}
+                        >
+                          <i className="fa-solid fa-wand-magic-sparkles"></i> ให้ AI ช่วยตรวจ / ตรวจใหม่ที่เลือก ({selectedTrashKeys.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ background: 'var(--danger)' }}
+                          onClick={() => {
+                            const targets = filteredTeacherRecords.filter((r) =>
+                              selectedTrashKeys.includes(getRecordTrashKey(r))
+                            );
+                            setConfirmDialog({
+                              title: 'ย้ายรายการที่เลือกไปถังขยะ',
+                              message: `ต้องการย้ายข้อมูลที่เลือกจำนวน ${targets.length} รายการลงในถังขยะใช่หรือไม่? (ยังสามารถกู้คืนได้จากปุ่ม "ถังขยะ")`,
+                              confirmLabel: `ย้าย ${targets.length} รายการลงถังขยะ`,
+                              danger: true,
+                              onConfirm: () => moveRecordsToTrash(targets),
+                            });
+                          }}
+                        >
+                          <i className="fa-solid fa-trash-can"></i> ย้ายที่เลือกไปถังขยะ ({selectedTrashKeys.length})
+                        </button>
+                      </div>
                     )}
-                  </div>
 
                   <p className="mobile-scroll-hint">
                     <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
@@ -4180,7 +4307,217 @@ export default function App() {
               </div>
             </div>
           )}
+{/* MODAL: AI RE-GRADE SELECTED ROWS */}
+          {selectedAiModalOpen && (
+            <div className="modal active">
+              <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap',
+                    marginBottom: '8px',
+                  }}
+                >
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
+                    <i className="fa-solid fa-wand-magic-sparkles"></i> ให้ AI ช่วยตรวจ / ตรวจใหม่รายการที่เลือก ({selectedAiItems.length})
+                  </h3>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    disabled={selectedAiBusy}
+                    onClick={() => setSelectedAiModalOpen(false)}
+                  >
+                    <i className="fa-solid fa-xmark"></i> ปิด
+                  </button>
+                </div>
 
+                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                  ตรวจสอบคะแนนเดิมเทียบกับคะแนนใหม่ที่ AI แนะนำ (คุณครูสามารถแก้ตัวเลขคะแนนหรือคำแนะนำก่อนกดบันทึกได้ครับ)
+                </p>
+
+                {selectedAiSkippedCount > 0 && (
+                  <div
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1px solid #FDE68A',
+                      color: '#92400E',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '0.82rem',
+                      marginBottom: '10px',
+                    }}
+                  >
+                    <i className="fa-solid fa-circle-info"></i> ข้าม {selectedAiSkippedCount} รายการที่ยังไม่มีคำตอบใบงานออนไลน์ (เช่น ยังไม่ส่งงาน หรือเป็นคะแนนในชั้นเรียน)
+                  </div>
+                )}
+
+                {selectedAiProgress && (
+                  <div
+                    style={{
+                      background: '#FAF5FF',
+                      border: '1px solid var(--border-soft)',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      fontSize: '0.84rem',
+                      color: 'var(--pastel-purple)',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    <i className="fa-solid fa-spinner fa-spin"></i> {selectedAiProgress}
+                  </div>
+                )}
+
+                {selectedAiItems.length > 0 && (
+                  <div className="table-container" style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style={{ width: '36px' }}>
+                            <input
+                              type="checkbox"
+                              checked={selectedAiItems.every((it) => it.include)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setSelectedAiItems((prev) =>
+                                  prev.map((it) => ({ ...it, include: checked }))
+                                );
+                              }}
+                            />
+                          </th>
+                          <th>ผู้เรียน / บทเรียน</th>
+                          <th style={{ width: '95px' }}>คะแนนเดิม</th>
+                          <th style={{ width: '110px' }}>คะแนนใหม่ (10)</th>
+                          <th>คำแนะนำจาก AI (แก้ไขได้)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedAiItems.map((item) => (
+                          <tr key={item.key}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={item.include}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setSelectedAiItems((prev) =>
+                                    prev.map((it) =>
+                                      it.key === item.key ? { ...it, include: checked } : it
+                                    )
+                                  );
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <strong>{item.record.stdId}</strong>
+                              <br />
+                              <small>{item.record.stdName || 'ไม่ระบุชื่อ'}</small>
+                              <br />
+                              <span
+                                className="badge"
+                                style={{
+                                  marginTop: '4px',
+                                  background: 'var(--pastel-purple-light)',
+                                  color: 'var(--pastel-purple)',
+                                  fontSize: '0.7rem',
+                                }}
+                              >
+                                {item.record.session}
+                              </span>
+                            </td>
+                            <td>
+                              {item.oldScore !== null ? (
+                                <span className="badge badge-wait">{item.oldScore}/10</span>
+                              ) : (
+                                <span className="badge badge-fail">รอตรวจ</span>
+                              )}
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min={0}
+                                max={10}
+                                step={0.5}
+                                value={item.newScore}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSelectedAiItems((prev) =>
+                                    prev.map((it) =>
+                                      it.key === item.key ? { ...it, newScore: val } : it
+                                    )
+                                  );
+                                }}
+                                style={{
+                                  width: '78px',
+                                  padding: '6px 8px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-soft)',
+                                  fontWeight: 600,
+                                  color: 'var(--pastel-purple)',
+                                }}
+                              />
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                                {item.ai.mode === 'ai-hybrid' ? 'Gemini AI' : 'โหมดในเครื่อง'}
+                              </div>
+                            </td>
+                            <td>
+                              <textarea
+                                rows={3}
+                                value={item.feedback}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSelectedAiItems((prev) =>
+                                    prev.map((it) =>
+                                      it.key === item.key ? { ...it, feedback: val } : it
+                                    )
+                                  );
+                                }}
+                                style={{
+                                  width: '100%',
+                                  minWidth: '240px',
+                                  padding: '7px 9px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-soft)',
+                                  fontSize: '0.82rem',
+                                  lineHeight: 1.5,
+                                }}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="modal-actions-row" style={{ marginTop: '14px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={selectedAiBusy}
+                    onClick={() => setSelectedAiModalOpen(false)}
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ background: 'var(--success)' }}
+                    disabled={
+                      selectedAiBusy ||
+                      selectedAiItems.filter((it) => it.include).length === 0
+                    }
+                    onClick={saveSelectedAiReviews}
+                  >
+                    <i className="fa-solid fa-cloud-arrow-up"></i> อนุมัติและบันทึกคะแนนใหม่ (
+                    {selectedAiItems.filter((it) => it.include).length} รายการ)
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {/* MODAL: TERM ATTENDANCE (LOCKED) */}
           {attModalOpen && (
             <div className="modal active">
