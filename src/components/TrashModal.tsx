@@ -49,12 +49,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({
   };
 
   return (
-    <div
-      className="modal active"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="modal active">
       <div className="modal-content modal-xl">
         <div
           style={{
