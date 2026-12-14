@@ -251,13 +251,8 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
   const currentPairs: MatchingPair[] = draftLesson ? getLessonMatchingPairs(draftLesson) : [];
 
   return (
-    <div
-      className="modal active"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-content modal-xl">
+    <div className="modal active">
+      <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
         <div
           style={{
             display: 'flex',
@@ -273,7 +268,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               <i className="fa-solid fa-sliders"></i> ระบบหลังบ้านคุณครู (แก้ไขได้ทุกอย่างโดยไม่ต้องแก้โค้ด HTML)
             </h3>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              ทุกการแก้ไขจะถูกบันทึกลงฐานข้อมูลกลาง ใช้เครื่องไหนหรือครูท่านใดเปิดดู ข้อมูลจะตรงกันทั้งหมด
+              ทุกการแก้ไขจะถูกบันทึกลงฐานข้อมูลกลาง ใช้เครื่องไหนหรือครูท่านใดเปิดดู ข้อมูลจะตรงกันทั้งหมด (ล็อคหน้าต่างแล้ว กดข้างนอกไม่หาย)
             </p>
           </div>
           <button type="button" className="btn btn-sm btn-secondary" onClick={onClose}>
@@ -625,7 +620,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               </div>
             </div>
 
-            {/* Pages Editor */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h4 style={{ fontSize: '0.94rem', color: 'var(--pastel-purple)' }}>
@@ -707,7 +701,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               ))}
             </div>
 
-            {/* Assignment Tasks & AI Keywords Editor */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h4 style={{ fontSize: '0.94rem', color: 'var(--pastel-purple)' }}>
@@ -835,7 +828,6 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               })}
             </div>
 
-            {/* Game Mode & Matching Pairs Editor */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h4 style={{ fontSize: '0.94rem', color: 'var(--pastel-purple)' }}>
