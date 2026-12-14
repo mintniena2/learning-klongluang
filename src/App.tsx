@@ -3784,6 +3784,7 @@ const runAiGradeForSelectedRows = async () => {
                         </button>
                       </div>
                     )}
+                     </div>
 
                   <p className="mobile-scroll-hint">
                     <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
@@ -3948,6 +3949,7 @@ const runAiGradeForSelectedRows = async () => {
                   </div>
                 </div>
               </div>
+          )}
           </div>
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
