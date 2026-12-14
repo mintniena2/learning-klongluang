@@ -388,13 +388,13 @@ export default function App() {
   const [batchGradingBusy, setBatchGradingBusy] = useState(false);
   const [batchProgressText, setBatchProgressText] = useState('');
   const [batchSuggestions, setBatchSuggestions] = useState<
+    Record<string, { record: StudentRecord; ai: AiGradeResult }>
+  >({});
   const [selectedAiModalOpen, setSelectedAiModalOpen] = useState(false);
   const [selectedAiBusy, setSelectedAiBusy] = useState(false);
   const [selectedAiProgress, setSelectedAiProgress] = useState('');
   const [selectedAiItems, setSelectedAiItems] = useState<SelectedAiReviewItem[]>([]);
-  const [selectedAiSkippedCount, setSelectedAiSkippedCount] = useState(0);  
-    Record<string, { record: StudentRecord; ai: AiGradeResult }>
-  >({});
+  const [selectedAiSkippedCount, setSelectedAiSkippedCount] = useState(0);
 
   const [attModalOpen, setAttModalOpen] = useState(false);
   const [attStdId, setAttStdId] = useState('');
