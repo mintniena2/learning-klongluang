@@ -3948,7 +3948,6 @@ const runAiGradeForSelectedRows = async () => {
                   </div>
                 </div>
               </div>
-            )}
           </div>
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
