@@ -3907,7 +3907,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget) setGradingRecord(null);
               }}
             >
-              <div className="modal-content">
+              <div className="modal active">
                 <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '8px' }}>
                   <i className="fa-solid fa-pen-to-square"></i> ตรวจและให้คะแนนใบงาน
                 </h3>
@@ -4090,7 +4090,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget && !batchGradingBusy) setUngradedOpen(false);
               }}
             >
-              <div className="modal-content modal-xl">
+              <div className="modal active">
                 <div
                   style={{
                     display: 'flex',
@@ -4267,7 +4267,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget) setAttModalOpen(false);
               }}
             >
-              <div className="modal-content">
+              <div className="modal active">
                 <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '8px' }}>
                   <i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียนรวมทั้งเทอม
                 </h3>
@@ -4473,7 +4473,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget) setInClassOpen(false);
               }}
             >
-              <div className="modal-content">
+              <div className="modal active">
                 <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '6px' }}>
                   <i className="fa-solid fa-chalkboard-user"></i> สำหรับเรียนในชั้นเรียน
                 </h3>
@@ -4716,7 +4716,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget && !editStdBusy) setEditStdRecord(null);
               }}
             >
-              <div className="modal-content" style={{ maxWidth: '520px' }}>
+              <div className="modal active">
                 <h3 style={{ color: 'var(--pastel-purple)', marginBottom: '6px' }}>
                   <i className="fa-solid fa-user-pen"></i> แก้ไขรหัสนักศึกษา / ย้ายข้อมูล (ไม่เสียใบงาน)
                 </h3>
@@ -4905,7 +4905,7 @@ const duplicateReportMap = useMemo(
                 if (e.target === e.currentTarget) setMaintPromptOpen(false);
               }}
             >
-              <div className="modal-content" style={{ maxWidth: '480px' }}>
+              <div className="modal active">
                 <h3 style={{ color: 'var(--danger)', marginBottom: '8px' }}>
                   <i className="fa-solid fa-screwdriver-wrench"></i> เปิดโหมดปิดปรับปรุงเว็บไซต์
                 </h3>
