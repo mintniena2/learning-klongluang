@@ -63,6 +63,7 @@ export const InClassModal: React.FC<InClassModalProps> = ({
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupOpen, setLookupOpen] = useState(false);
   const scoreInputRef = useRef<HTMLInputElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   // Excel / Paste bulk import state
   const [pasteText, setPasteText] = useState('');
@@ -73,7 +74,12 @@ export const InClassModal: React.FC<InClassModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setAuthed(false);
     setPwd('');
     setStatusMsg('');
