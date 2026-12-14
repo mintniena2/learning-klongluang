@@ -15,7 +15,7 @@ import type {
   MatchingPair,
   QuizQuestion,
 } from '../types/classroom';
-import { APPS_SCRIPT_V2_CODE } from '../utils/cloudSync';
+import { APPS_SCRIPT_V2_CODE, DEFAULT_CMS_SETTINGS } from '../utils/cloudSync';
 
 interface TeacherCmsModalProps {
   isOpen: boolean;
@@ -1110,12 +1110,12 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 4: GLOBAL SITE SETTINGS + AI SETUP */}
+        {/* TAB 4: GLOBAL SITE SETTINGS + AI PERSONA & SETUP */}
         {activeTab === 'settings' && (
           <div>
             <div className="cms-subcard">
               <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)', marginBottom: '10px' }}>
-                <i className="fa-solid fa-bullhorn"></i> กระดานข่าวประชาสัมพันธ์หน้าแรก
+                <i className="fa-solid fa-bullhorn"></i> กระดานข่าวประชาสัมพันธ์ &amp; รูปปกหน้าแรก
               </h4>
               <div className="input-group">
                 <label>หัวข้อประกาศข่าว</label>
@@ -1133,12 +1133,20 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                   onChange={(e) => setSettingsDraft({ ...settingsDraft, newsBody: e.target.value })}
                 />
               </div>
-              <div className="input-group" style={{ marginBottom: 0 }}>
+              <div className="input-group">
                 <label>ลิงก์รูปภาพข่าวประชาสัมพันธ์ (เช่น images/news.png หรือ URL รูป)</label>
                 <input
                   type="text"
                   value={settingsDraft.newsImageUrl}
                   onChange={(e) => setSettingsDraft({ ...settingsDraft, newsImageUrl: e.target.value })}
+                />
+              </div>
+              <div className="input-group" style={{ marginBottom: 0 }}>
+                <label>ลิงก์รูปภาพปกหน้าแรก (เช่น images/cover.png หรือ URL รูปภาพ)</label>
+                <input
+                  type="text"
+                  value={settingsDraft.coverImageUrl}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, coverImageUrl: e.target.value })}
                 />
               </div>
             </div>
@@ -1196,6 +1204,38 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               <h4 style={{ fontSize: '0.96rem', color: 'var(--pastel-purple)', marginBottom: '8px' }}>
                 <i className="fa-solid fa-robot"></i> ระบบช่วยตรวจใบงานด้วย AI (Gemini + คีย์เวิร์ด)
               </h4>
+
+              <div className="input-group" style={{ marginBottom: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <label style={{ margin: 0 }}>
+                    <i className="fa-solid fa-comment-dots"></i> บุคลิกและคำสั่งสไตล์การตอบของ AI (แก้คำลงท้าย / ชื่อครู / ความละเอียดได้ทันที)
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        aiStylePrompt: DEFAULT_CMS_SETTINGS.aiStylePrompt,
+                      })
+                    }
+                  >
+                    ใช้ค่าแนะนำ (คุณครู ค่ะ/นะคะ)
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  value={settingsDraft.aiStylePrompt ?? DEFAULT_CMS_SETTINGS.aiStylePrompt ?? ''}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, aiStylePrompt: e.target.value })
+                  }
+                  placeholder="เช่น แทนตัวเองว่า ครูมิ้นท์ ใช้คำลงท้าย ค่ะ/นะคะ อธิบายแยกข้อ..."
+                />
+                <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
+                  * หลังแก้ไขแล้วอย่าลืมกดปุ่ม &ldquo;บันทึกการตั้งค่าทั้งหมดลงฐานข้อมูลกลาง&rdquo; ด้านล่างนะครับ
+                </small>
+              </div>
+
               <div className="input-group" style={{ marginBottom: '10px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
                   <input
@@ -1225,11 +1265,10 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                   border: '1px solid var(--border-hairline)',
                 }}
               >
-                <strong>วิธีเปิดใช้ Gemini AI บน Google Apps Script (มี Free Tier ให้ใช้งาน):</strong>
-                <br />1. คัดลอกโค้ด Apps Script v3 ด้านล่างไปวางแทนที่ของเดิมใน Google Sheet &gt; ส่วนขยาย &gt; Apps Script
-                <br />2. ขอรับ API Key ที่ <code>https://aistudio.google.com/apikey</code>
-                <br />3. เปิด Apps Script &gt; ไอคอนฟันเฟือง (Project Settings) &gt; <strong>Script Properties</strong> &gt; กด Add script property ชื่อ <code>GEMINI_API_KEY</code> แล้ววางคีย์ลงไป
-                <br />4. กด Deploy &gt; Manage deployments &gt; แก้ไขเป็น <strong>New version</strong> แล้วกด Deploy
+                <strong>วิธีอัปเดต Apps Script (v3.1) เพื่อใช้บุคลิกใหม่กับ Gemini AI:</strong>
+                <br />1. กดคัดลอกโค้ด Apps Script v3.1 ด้านล่างไปวางแทนที่ของเดิมใน Google Sheet &gt; ส่วนขยาย &gt; Apps Script
+                <br />2. (สำหรับผู้ใช้ครั้งแรก) ใส่ <code>GEMINI_API_KEY</code> ใน Project Settings &gt; Script Properties
+                <br />3. กด Deploy &gt; Manage deployments &gt; แก้ไขเป็น <strong>New version</strong> แล้วกด Deploy
                 <div style={{ marginTop: '8px' }}>
                   <button
                     type="button"
@@ -1244,7 +1283,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                       }
                     }}
                   >
-                    <i className="fa-solid fa-copy"></i> {copiedScript ? 'คัดลอกโค้ด Apps Script v3 แล้ว!' : 'คัดลอกโค้ด Apps Script v3'}
+                    <i className="fa-solid fa-copy"></i> {copiedScript ? 'คัดลอกโค้ด Apps Script v3.1 แล้ว!' : 'คัดลอกโค้ด Apps Script v3.1'}
                   </button>
                 </div>
               </div>
