@@ -14,16 +14,27 @@ import {
 } from './cloudSync';
 import { decodeCsvBytes } from './excelImporter';
 
-export interface RawSpreadsheetData {
-  matrix: string[][];
-}
-
 export interface MissingLessonInfo {
   lessonId: string;
   code: string;
   title: string;
   session: string;
   attendedOnly: boolean;
+}
+
+export interface SubjectBreakdownItem {
+  code: string;
+  title: string;
+  completed: number;
+  total: number;
+}
+
+export interface MismatchedIdCandidate {
+  wrongStdId: string;
+  wrongStdName: string;
+  recordCount: number;
+  submittedCount: number;
+  sessionsText: string;
 }
 
 export interface StudentSubmissionReportRow {
@@ -39,6 +50,9 @@ export interface StudentSubmissionReportRow {
   totalScoreEarned: number;
   maxPossibleScore: number;
   missingLessons: MissingLessonInfo[];
+  subjectBreakdown: SubjectBreakdownItem[];
+  extraOtherLessonCount: number;
+  nameMismatchCandidates: MismatchedIdCandidate[];
   manualStatus: string;
   teacherNote: string;
 }
@@ -109,6 +123,14 @@ function splitCsvLine(line: string, delimiter: string): string[] {
   }
   cells.push(cur.trim());
   return cells;
+}
+
+export function normalizeThaiNameForMatch(name: string): string {
+  return String(name || '')
+    .trim()
+    .replace(/^(?:ว่าที่\s*ร\.ต\.|ว่าที่ร้อยตรี|ด\.ช\.|ด\.ญ\.|เด็กชาย|เด็กหญิง|นางสาว|น\.ส\.|นาย|นาง|คุณ)\s*/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
 }
 
 export function getRosterCellValue(entry: RosterStudentEntry, key: string): string {
@@ -245,7 +267,6 @@ export function guessColumnMapping(
       return 'stdId';
     }
 
-    // หาคอลัมน์ในระบบที่ชื่อตรงกันก่อน
     const exactMatch = targetColumns.find(
       (c) => c.label.toLowerCase().trim() === h || c.key.toLowerCase() === h
     );
@@ -310,10 +331,13 @@ export function evaluateStudentSubmissionRows(
   columns: RosterColumnDef[]
 ): StudentSubmissionReportRow[] {
   const studentRecordMap = new Map<string, Map<string, StudentRecord>>();
+  const studentAllRecordsList = new Map<string, StudentRecord[]>();
   const studentAnyLoginSet = new Set<string>();
+  const recordsByNormName = new Map<string, Map<string, { rawId: string; rawName: string; recs: StudentRecord[] }>>();
 
   records.forEach((r) => {
     const sid = String(r.stdId || r.stdid || '').trim();
+    const sname = String(r.stdName || r.stdname || '').trim();
     const lid = String(r.lessonId || r.lessonid || '').trim();
     if (!sid || sid.startsWith('__') || !lid || lid.startsWith('__')) return;
     const norm = normalizeStdId(sid) || sid;
@@ -335,19 +359,49 @@ export function evaluateStudentSubmissionRows(
         lessonMap.set(lid, r);
       }
     }
+
+    const listForId = studentAllRecordsList.get(norm) || [];
+    listForId.push(r);
+    studentAllRecordsList.set(norm, listForId);
+
+    const normName = normalizeThaiNameForMatch(sname);
+    if (normName.length >= 4) {
+      if (!recordsByNormName.has(normName)) {
+        recordsByNormName.set(normName, new Map());
+      }
+      const byId = recordsByNormName.get(normName)!;
+      if (!byId.has(norm)) {
+        byId.set(norm, { rawId: sid, rawName: sname, recs: [] });
+      }
+      byId.get(norm)!.recs.push(r);
+    }
   });
 
+  const checkedIdSet = new Set(lessonsToCheck.map((l) => l.id));
   const totalLessons = lessonsToCheck.length;
   const maxPossibleScore = totalLessons * 20;
 
   return rosterList.map((entry) => {
     const norm = normalizeStdId(entry.stdId) || entry.stdId;
+    const displayName = getDisplayStudentName(entry, columns);
     const lessonMap = studentRecordMap.get(norm);
     const missingLessons: MissingLessonInfo[] = [];
+    const subjectMap = new Map<string, SubjectBreakdownItem>();
     let completedCount = 0;
     let totalScoreEarned = 0;
 
     lessonsToCheck.forEach((lesson) => {
+      if (!subjectMap.has(lesson.code)) {
+        subjectMap.set(lesson.code, {
+          code: lesson.code,
+          title: lesson.title,
+          completed: 0,
+          total: 0,
+        });
+      }
+      const subj = subjectMap.get(lesson.code)!;
+      subj.total += 1;
+
       const rec = lessonMap?.get(lesson.id);
       const hasAssign = rec
         ? hasStudentSubmittedAssignment(rec) || getRecordAssignmentScore(rec) !== null
@@ -367,6 +421,7 @@ export function evaluateStudentSubmissionRows(
 
       if (isDone) {
         completedCount++;
+        subj.completed += 1;
       } else {
         missingLessons.push({
           lessonId: lesson.id,
@@ -378,6 +433,50 @@ export function evaluateStudentSubmissionRows(
       }
     });
 
+    // นับงานที่เด็กส่งไว้ในครั้งอื่นนอกเหนือจากที่เลือกตรวจ (เช่น ครั้งที่ยังล็อคออนไลน์อยู่)
+    let extraOtherLessonCount = 0;
+    const allForStudent = studentAllRecordsList.get(norm) || [];
+    allForStudent.forEach((r) => {
+      const lid = String(r.lessonId || r.lessonid || '').trim();
+      if (!checkedIdSet.has(lid)) {
+        const hasAnyWork =
+          hasStudentSubmittedAssignment(r) ||
+          getRecordAssignmentScore(r) !== null ||
+          (Number(r.bestQuizScore) || 0) > 0;
+        if (hasAnyWork) extraOtherLessonCount++;
+      }
+    });
+
+    // ระบบกันพลาด: สแกนหาชื่อเดียวกันที่ส่งงานไว้ในรหัสอื่น (กรณีเด็กกรอกรหัสผิด/รหัสเก่า)
+    const nameMismatchCandidates: MismatchedIdCandidate[] = [];
+    const normName = normalizeThaiNameForMatch(displayName);
+    if (normName.length >= 4) {
+      const sameNameMap = recordsByNormName.get(normName);
+      if (sameNameMap) {
+        sameNameMap.forEach((bucket, otherNormId) => {
+          if (otherNormId === norm) return;
+          const submittedCnt = bucket.recs.filter(
+            (r) =>
+              hasStudentSubmittedAssignment(r) ||
+              getRecordAssignmentScore(r) !== null ||
+              (Number(r.bestQuizScore) || 0) > 0
+          ).length;
+          const sessionsText = bucket.recs
+            .slice(0, 3)
+            .map((r) => `${r.courseCode || ''} ${r.session || ''}`.trim())
+            .filter(Boolean)
+            .join(', ');
+          nameMismatchCandidates.push({
+            wrongStdId: bucket.rawId,
+            wrongStdName: bucket.rawName,
+            recordCount: bucket.recs.length,
+            submittedCount: submittedCnt,
+            sessionsText,
+          });
+        });
+      }
+    }
+
     const missingCount = missingLessons.length;
     const submittedPercent =
       totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 100;
@@ -385,7 +484,7 @@ export function evaluateStudentSubmissionRows(
     return {
       entry,
       stdId: entry.stdId,
-      stdName: getDisplayStudentName(entry, columns),
+      stdName: displayName,
       totalLessons,
       completedCount,
       missingCount,
@@ -395,6 +494,9 @@ export function evaluateStudentSubmissionRows(
       totalScoreEarned: Number(totalScoreEarned.toFixed(2)),
       maxPossibleScore,
       missingLessons,
+      subjectBreakdown: Array.from(subjectMap.values()),
+      extraOtherLessonCount,
+      nameMismatchCandidates,
       manualStatus: String(entry.manualStatus || '').trim(),
       teacherNote: String(entry.teacherNote || '').trim(),
     };
@@ -635,7 +737,10 @@ export function openPrintableSubmissionReportWindow(
   return true;
 }
 
-export function validateImportedStdId(rawId: string): string {
+export function validateImportedStdId(rawId: string, rawCellBeforeSanitize = ''): string {
+  if (/e\+/i.test(rawCellBeforeSanitize)) {
+    return 'รหัสใน Excel ถูกย่อเป็น E+09 กรุณาตั้งค่ารูปแบบคอลัมน์เป็น "ข้อความ (Text)" ก่อนนำเข้า';
+  }
   const res = validateStudentId(rawId);
   return res.valid ? '' : res.error;
 }
