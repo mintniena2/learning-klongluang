@@ -67,26 +67,21 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
   const [customTermInput, setCustomTermInput] = useState<string>('');
   const [selectedLevel, setSelectedLevel] = useState<CourseLevel>('m-ton');
 
-  // จัดการคอลัมน์นำเข้าเอง
   const [newColumnLabel, setNewColumnLabel] = useState('');
 
-  // ส่วนนำเข้าจาก Excel / วางตาราง
   const [pasteText, setPasteText] = useState('');
   const [rawMatrix, setRawMatrix] = useState<string[][]>([]);
   const [firstRowIsHeader, setFirstRowIsHeader] = useState(true);
   const [colMapping, setColMapping] = useState<string[]>([]);
   const [parseError, setParseError] = useState('');
 
-  // เพิ่มรายคน
   const [manualDraft, setManualDraft] = useState<Record<string, string>>({});
   const [rosterSearch, setRosterSearch] = useState('');
 
-  // ขั้นตอนที่ 2: กดปุ่มเชื่อมโยงใบงาน (ไม่เหมารวมก่อนกด)
   const [linkedTimestamps, setLinkedTimestamps] = useState<Record<string, string>>({});
   const [linkingBusy, setLinkingBusy] = useState(false);
   const [mergingWrongId, setMergingWrongId] = useState<string | null>(null);
 
-  // แท็บ 2: ตัวกรอง & กำหนดสถานะเอง
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [lessonScope, setLessonScope] = useState<'unlocked' | 'all'>('unlocked');
   const [completionRule, setCompletionRule] = useState<'assignment_or_inclass' | 'assignment_and_quiz'>(
@@ -312,7 +307,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     };
   };
 
-  // ---------- กดปุ่มเชื่อมโยงข้อมูลใบงาน (ซิงค์ล่าสุดก่อนเชื่อม) ----------
   const handleLinkSubmissions = async () => {
     setLinkingBusy(true);
     setStatusBanner('');
@@ -348,7 +342,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     );
   };
 
-  // ---------- จัดการคอลัมน์ (เพิ่ม / ลบ) ----------
   const handleAddCustomColumn = async () => {
     const label = newColumnLabel.trim();
     if (!label) return;
@@ -381,7 +374,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setStatusBanner(`ลบคอลัมน์ "${col.label}" แล้ว`);
   };
 
-  // ---------- นำเข้าไฟล์ / วางตาราง + จับคู่คอลัมน์ ----------
   const loadRawMatrixIntoMapper = (matrix: string[][]) => {
     if (matrix.length === 0) {
       setParseError('ไม่พบข้อมูลในตาราง');
@@ -505,7 +497,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setActiveTab('report');
   };
 
-  // ---------- เพิ่มรายบุคคล / แก้ไข / ลบ ----------
   const handleAddSingleStudent = async () => {
     const idCheck = validateStudentId(manualDraft.stdId || '');
     if (!idCheck.valid) {
@@ -604,7 +595,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setStatusBanner(`ล้างรายชื่อเทอม ${selectedTerm} เรียบร้อยแล้ว`);
   };
 
-  // ---------- ครูกำหนดสถานะเอง ----------
   const handleSetStudentStatusAndNote = async (
     targetEntry: RosterStudentEntry,
     patch: { manualStatus?: string; teacherNote?: string }
@@ -686,7 +676,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
           </button>
         </div>
 
-        {/* เลือกเทอม & ระดับชั้น */}
         <div
           className="cms-subcard"
           style={{
@@ -784,9 +773,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
           </button>
         </div>
 
-        {/* ============================================================
-            TAB 1: นำเข้ารายชื่อทั้งเทอม + เพิ่ม/ลดคอลัมน์เอง
-           ============================================================ */}
         {activeTab === 'roster' && (
           <div>
             <div className="cms-subcard" style={{ marginBottom: '14px' }}>
@@ -1261,9 +1247,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
           </div>
         )}
 
-        {/* ============================================================
-            TAB 2: กดปุ่มเชื่อมโยงใบงาน + สแกนชื่อกันพลาด + ครูกำหนดสถานะเอง
-           ============================================================ */}
         {activeTab === 'report' && (
           <div>
             {rosterForSelection.length === 0 ? (
@@ -1288,7 +1271,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                 </button>
               </div>
             ) : !linkedTimeText ? (
-              /* ขั้นที่ 2: ยังไม่ได้กดปุ่มเชื่อมโยง -> ให้ครูกดปุ่มเชื่อมโยงข้อมูลล่าสุดก่อน */
               <div
                 style={{
                   textAlign: 'center',
@@ -1341,7 +1323,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             ) : (
               <div>
-                {/* แถบสถานะการเชื่อมโยง + ปุ่มซิงค์/เชื่อมโยงซ้ำ */}
                 <div
                   style={{
                     display: 'flex',
@@ -1371,7 +1352,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   </button>
                 </div>
 
-                {/* แจ้งเตือนสำคัญ: กรณีพบชื่อเดียวกันส่งงานไว้ในรหัสอื่น */}
                 {reportStats.mismatchCount > 0 && (
                   <div
                     style={{
@@ -1785,7 +1765,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                                 )}
                               </td>
                               <td>
-                                {/* แจ้งเตือนพร้อมปุ่มดึงงาน ถ้านักศึกษากรอกรหัสผิด */}
                                 {row.nameMismatchCandidates.length > 0 && (
                                   <div style={{ marginBottom: '6px' }}>
                                     {row.nameMismatchCandidates.map((cand) => {
@@ -1927,4 +1906,3 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     </div>
   );
 };
-```
