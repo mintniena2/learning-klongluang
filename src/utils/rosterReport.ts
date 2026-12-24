@@ -1,6 +1,7 @@
 import type {
   CourseLevel,
   Lesson,
+  RosterColumnDef,
   RosterStudentEntry,
   StudentRecord,
 } from '../types/classroom';
@@ -13,13 +14,8 @@ import {
 } from './cloudSync';
 import { decodeCsvBytes } from './excelImporter';
 
-export interface ParsedRosterRow {
-  rowKey: string;
-  stdId: string;
-  stdName: string;
-  level: CourseLevel;
-  groupName: string;
-  idError: string;
+export interface RawSpreadsheetData {
+  matrix: string[][];
 }
 
 export interface MissingLessonInfo {
@@ -30,14 +26,10 @@ export interface MissingLessonInfo {
   attendedOnly: boolean;
 }
 
-export type ReportEligibilityStatus = 'complete' | 'warning' | 'ineligible';
-
-export interface StudentReportRow {
+export interface StudentSubmissionReportRow {
+  entry: RosterStudentEntry;
   stdId: string;
   stdName: string;
-  level: CourseLevel;
-  term: string;
-  groupName: string;
   totalLessons: number;
   completedCount: number;
   missingCount: number;
@@ -47,14 +39,8 @@ export interface StudentReportRow {
   totalScoreEarned: number;
   maxPossibleScore: number;
   missingLessons: MissingLessonInfo[];
-  status: ReportEligibilityStatus;
-}
-
-export interface ReportFilterOptions {
-  completionRule: 'assignment_or_inclass' | 'assignment_and_quiz';
-  eligibilityMode: 'percent' | 'missing_count';
-  minPercent: number;
-  maxMissingCount: number;
+  manualStatus: string;
+  teacherNote: string;
 }
 
 export interface ReportExportMeta {
@@ -62,8 +48,15 @@ export interface ReportExportMeta {
   level: CourseLevel;
   courseLabel: string;
   scopeLabel: string;
-  ruleLabel: string;
+  columns: RosterColumnDef[];
 }
+
+export const DEFAULT_STATUS_PRESETS = [
+  'มีสิทธิ์สอบ',
+  'รอติดตาม / ผ่อนผัน',
+  'หมดสิทธิ์สอบ',
+  'พักการเรียน / ย้าย',
+];
 
 function loadSheetJsFromCdn(): Promise<NonNullable<Window['XLSX']>> {
   if (window.XLSX) return Promise.resolve(window.XLSX);
@@ -118,166 +111,54 @@ function splitCsvLine(line: string, delimiter: string): string[] {
   return cells;
 }
 
-function cleanCell(val: unknown): string {
-  return String(val ?? '').trim();
+export function getRosterCellValue(entry: RosterStudentEntry, key: string): string {
+  if (key === 'stdId') return entry.stdId || '';
+  if (key === 'stdName') return entry.stdName || '';
+  if (key === 'groupName') return entry.groupName || '';
+  return (entry.extraFields && entry.extraFields[key]) || '';
 }
 
-function normalizeIdCell(val: unknown): string {
-  const s = cleanCell(val).replace(/\.0$/, '');
-  return sanitizeStudentIdInput(s);
-}
-
-function detectRosterHeader(headerCells: string[]) {
-  const lower = headerCells.map((c) => c.toLowerCase().trim());
-  const looksLikeHeader = lower.some(
-    (c) =>
-      c.includes('รหัส') ||
-      c.includes('ชื่อ') ||
-      c.includes('สกุล') ||
-      c.includes('ระดับ') ||
-      c.includes('กลุ่ม') ||
-      c.includes('ศูนย์') ||
-      c === 'id' ||
-      c === 'name'
-  );
-  if (!looksLikeHeader) return null;
-
-  let idCol = -1;
-  let firstNameCol = -1;
-  let lastNameCol = -1;
-  let fullNameCol = -1;
-  let levelCol = -1;
-  let groupCol = -1;
-
-  lower.forEach((c, idx) => {
-    if (idCol === -1 && (c.includes('รหัส') || c === 'id' || c.includes('stdid'))) {
-      idCol = idx;
-    } else if (
-      fullNameCol === -1 &&
-      (c.includes('ชื่อ-สกุล') || c.includes('ชื่อ-นามสกุล') || c.includes('ชื่อสกุล') || c === 'name')
-    ) {
-      fullNameCol = idx;
-    } else if (lastNameCol === -1 && (c.includes('สกุล') || c.includes('last'))) {
-      lastNameCol = idx;
-    } else if (firstNameCol === -1 && (c.includes('ชื่อ') || c.includes('first'))) {
-      firstNameCol = idx;
-    } else if (levelCol === -1 && (c.includes('ระดับ') || c === 'level')) {
-      levelCol = idx;
-    } else if (groupCol === -1 && (c.includes('กลุ่ม') || c.includes('ศูนย์') || c.includes('หมายเหตุ'))) {
-      groupCol = idx;
-    }
-  });
-
-  if (idCol === -1 && firstNameCol === -1 && fullNameCol === -1) return null;
-  return { idCol, firstNameCol, lastNameCol, fullNameCol, levelCol, groupCol };
-}
-
-function parseLevelText(raw: string, fallback: CourseLevel): CourseLevel {
-  const s = cleanCell(raw).toLowerCase();
-  if (!s) return fallback;
-  if (s.includes('ปลาย') || s.includes('plai')) return 'm-ปลาย';
-  if (s.includes('ต้น') || s.includes('ton')) return 'm-ton';
-  return fallback;
-}
-
-function validateRosterRow(stdId: string, stdName: string): string {
-  const idCheck = validateStudentId(stdId);
-  let err = idCheck.valid ? '' : idCheck.error;
-  if (!stdName.trim()) {
-    err = err ? `${err} · ไม่มีชื่อ-สกุล` : 'กรุณาระบุชื่อ-นามสกุล';
+export function setRosterCellValue(
+  entry: RosterStudentEntry,
+  key: string,
+  value: string
+): RosterStudentEntry {
+  if (key === 'stdId') {
+    return { ...entry, stdId: sanitizeStudentIdInput(value) };
   }
-  return err;
-}
-
-export function revalidateParsedRosterRow(row: ParsedRosterRow): ParsedRosterRow {
-  const cleanId = sanitizeStudentIdInput(row.stdId);
+  if (key === 'stdName') {
+    return { ...entry, stdName: value };
+  }
+  if (key === 'groupName') {
+    return { ...entry, groupName: value };
+  }
   return {
-    ...row,
-    stdId: cleanId,
-    idError: validateRosterRow(cleanId, row.stdName),
+    ...entry,
+    extraFields: {
+      ...(entry.extraFields || {}),
+      [key]: value,
+    },
   };
 }
 
-export function parseRosterMatrix(matrix: unknown[][], defaultLevel: CourseLevel): ParsedRosterRow[] {
-  const nonEmptyRows = matrix
-    .map((row) => (Array.isArray(row) ? row.map(cleanCell) : []))
-    .filter((row) => row.some((c) => c !== ''));
-
-  if (nonEmptyRows.length === 0) return [];
-
-  let startIndex = 0;
-  const headerCols = detectRosterHeader(nonEmptyRows[0]);
-  if (headerCols) startIndex = 1;
-
-  const out: ParsedRosterRow[] = [];
-
-  for (let r = startIndex; r < nonEmptyRows.length; r++) {
-    const cells = nonEmptyRows[r];
-    if (cells.length === 0) continue;
-
-    let stdId = '';
-    let stdName = '';
-    let level: CourseLevel = defaultLevel;
-    let groupName = '';
-
-    if (headerCols) {
-      if (headerCols.idCol >= 0) stdId = normalizeIdCell(cells[headerCols.idCol]);
-      if (headerCols.fullNameCol >= 0) {
-        stdName = cleanCell(cells[headerCols.fullNameCol]);
-      } else {
-        const fn = headerCols.firstNameCol >= 0 ? cleanCell(cells[headerCols.firstNameCol]) : '';
-        const ln = headerCols.lastNameCol >= 0 ? cleanCell(cells[headerCols.lastNameCol]) : '';
-        stdName = [fn, ln].filter(Boolean).join(' ');
-      }
-      if (headerCols.levelCol >= 0) {
-        level = parseLevelText(cells[headerCols.levelCol], defaultLevel);
-      }
-      if (headerCols.groupCol >= 0) {
-        groupName = cleanCell(cells[headerCols.groupCol]);
-      }
-    }
-
-    if (!stdId || !stdName) {
-      let idIdx = -1;
-      if (!stdId) {
-        idIdx = cells.findIndex((c) => /^6\d{9}$/.test(c.replace(/[\s-]/g, '').replace(/\.0$/, '')));
-        if (idIdx === -1) {
-          idIdx = cells.findIndex((c) => /^\d{6,12}$/.test(c.replace(/[\s-]/g, '').replace(/\.0$/, '')));
-        }
-        if (idIdx >= 0) stdId = normalizeIdCell(cells[idIdx]);
-      }
-
-      if (!stdName) {
-        const parts: string[] = [];
-        cells.forEach((c, cIdx) => {
-          if (!c || cIdx === idIdx) return;
-          if (cIdx === 0 && /^\d{1,3}\.?$/.test(c)) return;
-          if (c.includes('ม.ต้น') || c.includes('ม.ปลาย')) {
-            level = parseLevelText(c, defaultLevel);
-            return;
-          }
-          parts.push(c);
-        });
-        stdName = parts.join(' ').replace(/\s+/g, ' ').trim();
-      }
-    }
-
-    if (!stdId && !stdName) continue;
-
-    out.push({
-      rowKey: `rst_${Date.now()}_${r}_${Math.random().toString(36).slice(2, 6)}`,
-      stdId,
-      stdName,
-      level,
-      groupName,
-      idError: validateRosterRow(stdId, stdName),
-    });
-  }
-
-  return out;
+export function getDisplayStudentName(
+  entry: RosterStudentEntry,
+  columns: RosterColumnDef[]
+): string {
+  if (entry.stdName && entry.stdName.trim()) return entry.stdName.trim();
+  const nameCols = columns.filter(
+    (c) =>
+      c.key !== 'stdId' &&
+      (c.label.includes('ชื่อ') || c.label.includes('สกุล') || c.label.toLowerCase().includes('name'))
+  );
+  const joined = nameCols
+    .map((c) => getRosterCellValue(entry, c.key).trim())
+    .filter(Boolean)
+    .join(' ');
+  return joined || '-';
 }
 
-export function parsePastedRosterText(rawText: string, defaultLevel: CourseLevel): ParsedRosterRow[] {
+export function parsePastedRawMatrix(rawText: string): string[][] {
   const lines = String(rawText || '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
@@ -295,19 +176,21 @@ export function parsePastedRosterText(rawText: string, defaultLevel: CourseLevel
     return line.split(/\s{2,}/).map((s) => s.trim());
   });
 
-  return parseRosterMatrix(matrix, defaultLevel);
+  const maxCols = Math.max(...matrix.map((r) => r.length), 1);
+  return matrix.map((r) => {
+    const padded = [...r];
+    while (padded.length < maxCols) padded.push('');
+    return padded;
+  });
 }
 
-export async function parseRosterExcelOrCsvFile(
-  file: File,
-  defaultLevel: CourseLevel
-): Promise<ParsedRosterRow[]> {
+export async function parseExcelOrCsvRawMatrix(file: File): Promise<string[][]> {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const buffer = await file.arrayBuffer();
 
   if (ext === 'csv' || ext === 'txt' || ext === 'tsv') {
     const text = decodeCsvBytes(buffer);
-    return parsePastedRosterText(text, defaultLevel);
+    return parsePastedRawMatrix(text);
   }
 
   if (ext === 'xlsx' || ext === 'xls') {
@@ -316,21 +199,98 @@ export async function parseRosterExcelOrCsvFile(
     const firstSheetName = workbook.SheetNames[0];
     if (!firstSheetName) return [];
     const sheet = workbook.Sheets[firstSheetName];
-    const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-    return parseRosterMatrix(matrix, defaultLevel);
+    const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    const cleaned = raw
+      .map((row) => (Array.isArray(row) ? row.map((c) => String(c ?? '').trim()) : []))
+      .filter((row) => row.some((c) => c !== ''));
+    if (cleaned.length === 0) return [];
+    const maxCols = Math.max(...cleaned.map((r) => r.length), 1);
+    return cleaned.map((r) => {
+      const padded = [...r];
+      while (padded.length < maxCols) padded.push('');
+      return padded;
+    });
   }
 
   throw new Error('รองรับเฉพาะไฟล์ .xlsx, .xls หรือ .csv เท่านั้นครับ');
 }
 
-export function downloadRosterTemplateCsv(): void {
+export function looksLikeHeaderRow(row: string[]): boolean {
+  const joined = row.join(' ').toLowerCase();
+  if (/6\d{9}/.test(joined)) return false;
+  return (
+    joined.includes('รหัส') ||
+    joined.includes('ชื่อ') ||
+    joined.includes('สกุล') ||
+    joined.includes('กลุ่ม') ||
+    joined.includes('ศูนย์') ||
+    joined.includes('เบอร์') ||
+    joined.includes('ลำดับ') ||
+    joined.includes('id') ||
+    joined.includes('name')
+  );
+}
+
+export function guessColumnMapping(
+  headerLabels: string[],
+  targetColumns: RosterColumnDef[]
+): string[] {
+  return headerLabels.map((rawH) => {
+    const h = rawH.toLowerCase().trim();
+    if (!h) return '__SKIP__';
+    if (h === 'ลำดับ' || h === 'ที่' || h === '#' || h === 'no' || h === 'no.') {
+      return '__SKIP__';
+    }
+    if (h.includes('รหัส') || h === 'id' || h.includes('stdid')) {
+      return 'stdId';
+    }
+
+    // หาคอลัมน์ในระบบที่ชื่อตรงกันก่อน
+    const exactMatch = targetColumns.find(
+      (c) => c.label.toLowerCase().trim() === h || c.key.toLowerCase() === h
+    );
+    if (exactMatch) return exactMatch.key;
+
+    if (
+      (h.includes('ชื่อ') || h.includes('name')) &&
+      targetColumns.some((c) => c.key === 'stdName')
+    ) {
+      return 'stdName';
+    }
+    if (
+      (h.includes('กลุ่ม') || h.includes('ศูนย์') || h.includes('สาขา')) &&
+      targetColumns.some((c) => c.key === 'groupName')
+    ) {
+      return 'groupName';
+    }
+
+    const partial = targetColumns.find(
+      (c) => c.label.toLowerCase().includes(h) || h.includes(c.label.toLowerCase())
+    );
+    if (partial) return partial.key;
+
+    return '__SKIP__';
+  });
+}
+
+export function downloadRosterTemplateCsv(columns: RosterColumnDef[]): void {
   const bom = '\uFEFF';
-  const rows = [
-    ['ลำดับ', 'รหัสนักศึกษา', 'ชื่อ-นามสกุล', 'กลุ่ม/ศูนย์เรียน'],
-    ['1', '6912345678', 'สมชาย ใจดี', 'ศรช.คลองหลวง'],
-    ['2', '6912345679', 'สมหญิง รักเรียน', 'ศรช.คลองหลวง'],
-  ];
-  const csvContent = bom + rows.map((r) => r.join(',')).join('\r\n');
+  const headers = columns.map((c) => c.label);
+  const sampleRow1 = columns.map((c) => {
+    if (c.key === 'stdId') return '6912345678';
+    if (c.key === 'stdName') return 'สมชาย ใจดี';
+    if (c.key === 'groupName') return 'ศรช.คลองหลวง';
+    return '-';
+  });
+  const sampleRow2 = columns.map((c) => {
+    if (c.key === 'stdId') return '6912345679';
+    if (c.key === 'stdName') return 'สมหญิง รักเรียน';
+    if (c.key === 'groupName') return 'ศรช.คลองหลวง';
+    return '-';
+  });
+
+  const csvContent =
+    bom + [headers, sampleRow1, sampleRow2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -342,13 +302,13 @@ export function downloadRosterTemplateCsv(): void {
   URL.revokeObjectURL(url);
 }
 
-export function evaluateStudentReportRows(
+export function evaluateStudentSubmissionRows(
   rosterList: RosterStudentEntry[],
   lessonsToCheck: Lesson[],
   records: StudentRecord[],
-  options: ReportFilterOptions
-): StudentReportRow[] {
-  // จัดกลุ่มบันทึกการเรียนตามรหัสนักศึกษา (normalize) และ lessonId
+  completionRule: 'assignment_or_inclass' | 'assignment_and_quiz',
+  columns: RosterColumnDef[]
+): StudentSubmissionReportRow[] {
   const studentRecordMap = new Map<string, Map<string, StudentRecord>>();
   const studentAnyLoginSet = new Set<string>();
 
@@ -380,8 +340,8 @@ export function evaluateStudentReportRows(
   const totalLessons = lessonsToCheck.length;
   const maxPossibleScore = totalLessons * 20;
 
-  return rosterList.map((student) => {
-    const norm = normalizeStdId(student.stdId) || student.stdId;
+  return rosterList.map((entry) => {
+    const norm = normalizeStdId(entry.stdId) || entry.stdId;
     const lessonMap = studentRecordMap.get(norm);
     const missingLessons: MissingLessonInfo[] = [];
     let completedCount = 0;
@@ -397,9 +357,7 @@ export function evaluateStudentReportRows(
         : false;
 
       const isDone =
-        options.completionRule === 'assignment_and_quiz'
-          ? hasAssign && hasQuiz
-          : hasAssign;
+        completionRule === 'assignment_and_quiz' ? hasAssign && hasQuiz : hasAssign;
 
       if (rec) {
         const qSc = Number(rec.bestQuizScore) || 0;
@@ -423,39 +381,22 @@ export function evaluateStudentReportRows(
     const missingCount = missingLessons.length;
     const submittedPercent =
       totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 100;
-    const neverSubmitted = totalLessons > 0 && completedCount === 0;
-    const neverLoggedIn = !studentAnyLoginSet.has(norm);
-
-    let status: ReportEligibilityStatus = 'complete';
-    if (totalLessons > 0) {
-      const isIneligible =
-        options.eligibilityMode === 'percent'
-          ? submittedPercent < options.minPercent
-          : missingCount >= options.maxMissingCount;
-
-      if (isIneligible) {
-        status = 'ineligible';
-      } else if (missingCount > 0) {
-        status = 'warning';
-      }
-    }
 
     return {
-      stdId: student.stdId,
-      stdName: student.stdName,
-      level: student.level,
-      term: student.term,
-      groupName: student.groupName || '',
+      entry,
+      stdId: entry.stdId,
+      stdName: getDisplayStudentName(entry, columns),
       totalLessons,
       completedCount,
       missingCount,
       submittedPercent,
-      neverSubmitted,
-      neverLoggedIn,
+      neverSubmitted: totalLessons > 0 && completedCount === 0,
+      neverLoggedIn: !studentAnyLoginSet.has(norm),
       totalScoreEarned: Number(totalScoreEarned.toFixed(2)),
       maxPossibleScore,
       missingLessons,
-      status,
+      manualStatus: String(entry.manualStatus || '').trim(),
+      teacherNote: String(entry.teacherNote || '').trim(),
     };
   });
 }
@@ -468,49 +409,45 @@ function escapeCsvCell(val: string | number): string {
   return s;
 }
 
-export function exportReportToCsv(rows: StudentReportRow[], meta: ReportExportMeta): void {
+export function exportSubmissionReportToCsv(
+  rows: StudentSubmissionReportRow[],
+  meta: ReportExportMeta
+): void {
   const bom = '\uFEFF';
   const levelLabel = meta.level === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย';
+
   const headers = [
     'ลำดับ',
-    'รหัสนักศึกษา',
-    'ชื่อ-นามสกุล',
-    'ระดับชั้น',
-    'ภาคเรียน',
-    'กลุ่ม/ศูนย์เรียน',
-    'งานที่ต้องส่งทั้งหมด',
-    'ส่งแล้ว',
-    'ค้างส่ง',
+    ...meta.columns.map((c) => c.label),
+    'ส่งแล้ว (ครั้ง)',
+    'ค้างส่ง (ครั้ง)',
     'ร้อยละการส่งงาน (%)',
-    'สถานะสิทธิ์สอบ',
     'รายการงานที่ค้างส่ง',
+    'สถานะ (ครูกำหนด)',
+    'หมายเหตุครู',
   ];
 
   const dataRows = rows.map((r, idx) => {
-    const statusText =
-      r.status === 'ineligible'
-        ? 'หมดสิทธิ์สอบ'
-        : r.status === 'warning'
-          ? 'มีสิทธิ์สอบ (มีงานค้าง)'
-          : 'มีสิทธิ์สอบ (ส่งครบ)';
     const missingText =
       r.missingLessons.length === 0
         ? '-'
         : r.missingLessons.map((m) => `${m.code} ${m.session}`).join(' | ');
 
+    const dynamicCells = meta.columns.map((c) => {
+      const val = getRosterCellValue(r.entry, c.key);
+      if (c.key === 'stdId') return `="${val}"`;
+      return val || '-';
+    });
+
     return [
       idx + 1,
-      `="${r.stdId}"`,
-      r.stdName,
-      levelLabel,
-      meta.term,
-      r.groupName || '-',
-      r.totalLessons,
+      ...dynamicCells,
       r.completedCount,
       r.missingCount,
       `${r.submittedPercent}%`,
-      statusText,
       missingText,
+      r.manualStatus || 'ยังไม่กำหนด',
+      r.teacherNote || '-',
     ]
       .map(escapeCsvCell)
       .join(',');
@@ -519,8 +456,8 @@ export function exportReportToCsv(rows: StudentReportRow[], meta: ReportExportMe
   const csvContent =
     bom +
     [
-      `"รายงานเช็คงานค้างและสิทธิ์สอบ — ${meta.courseLabel} (${levelLabel}) ภาคเรียน ${meta.term}"`,
-      `"ขอบเขต: ${meta.scopeLabel} | เกณฑ์: ${meta.ruleLabel}"`,
+      `"รายงานตรวจสอบการส่งงานประจำเทอม — ${meta.courseLabel} (${levelLabel}) ภาคเรียน ${meta.term}"`,
+      `"ขอบเขต: ${meta.scopeLabel}"`,
       headers.map(escapeCsvCell).join(','),
       ...dataRows,
     ].join('\r\n');
@@ -529,45 +466,63 @@ export function exportReportToCsv(rows: StudentReportRow[], meta: ReportExportMe
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `รายงานหมดสิทธิ์สอบ_${levelLabel}_เทอม_${meta.term.replace(/\//g, '-')}.csv`;
+  link.download = `รายงานเช็คงานและสถานะ_${levelLabel}_เทอม_${meta.term.replace(/\//g, '-')}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
 
-export function buildLineWarningText(rows: StudentReportRow[], meta: ReportExportMeta): string {
+export function buildLineReportText(
+  rows: StudentSubmissionReportRow[],
+  meta: ReportExportMeta
+): string {
   const levelLabel = meta.level === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย';
-  const targets = rows.filter((r) => r.missingCount > 0);
+  const targets = rows.filter((r) => r.missingCount > 0 || r.manualStatus !== '');
   if (targets.length === 0) {
-    return `📢 แจ้งผลความคืบหน้าการส่งงาน (${levelLabel} เทอม ${meta.term})\nทุกคนส่งงานครบทุกครั้งแล้วค่ะ ยอดเยี่ยมมาก! 🎉`;
+    return `📢 แจ้งความคืบหน้าการส่งงาน (${levelLabel} เทอม ${meta.term})\nทุกคนส่งงานครบทุกครั้งแล้วค่ะ ยอดเยี่ยมมาก! 🎉`;
   }
 
   const lines = [
-    `📢 แจ้งเตือนรายชื่อนักศึกษาค้างส่งงาน / เสี่ยงหมดสิทธิ์สอบ`,
+    `📢 สรุปรายชื่อการส่งงานและสถานะนักศึกษา`,
     `ระดับ: ${levelLabel} | ภาคเรียน: ${meta.term}`,
     `รายวิชา: ${meta.courseLabel}`,
-    `เกณฑ์หมดสิทธิ์สอบ: ${meta.ruleLabel}`,
     `--------------------------------`,
   ];
 
   targets.forEach((r, idx) => {
-    const tag = r.status === 'ineligible' ? '🚫 [เข้าข่ายหมดสิทธิ์สอบ]' : '⚠️ [มีงานค้าง]';
-    const missingText = r.missingLessons
-      .map((m) => `${m.code} (${m.session})`)
-      .join(', ');
+    const statusTag = r.manualStatus ? ` [${r.manualStatus}]` : '';
+    const missingText =
+      r.missingLessons.length > 0
+        ? `ค้าง ${r.missingCount} งาน: ${r.missingLessons.map((m) => `${m.code} (${m.session})`).join(', ')}`
+        : 'ส่งครบแล้ว';
     lines.push(
-      `${idx + 1}. ${r.stdName} (${r.stdId}) ${tag}\n   • ส่งแล้ว ${r.completedCount}/${r.totalLessons} (${r.submittedPercent}%) | ค้าง ${r.missingCount} งาน: ${missingText}`
+      `${idx + 1}. ${r.stdName} (${r.stdId})${statusTag}\n   • ส่งแล้ว ${r.completedCount}/${r.totalLessons} (${r.submittedPercent}%) | ${missingText}${r.teacherNote ? `\n   • หมายเหตุ: ${r.teacherNote}` : ''}`
     );
   });
 
   lines.push(`--------------------------------`);
-  lines.push(`กรุณารีบเข้าเรียนและส่งใบงานย้อนหลังในระบบออนไลน์โดยด่วนนะคะ`);
+  lines.push(`หากมีงานค้าง กรุณารีบเข้าส่งใบงานในระบบออนไลน์นะคะ`);
   return lines.join('\n');
 }
 
-export function openPrintableReportWindow(rows: StudentReportRow[], meta: ReportExportMeta): boolean {
-  const win = window.open('', '_blank', 'width=980,height=780');
+export function getStatusBadgeClass(status: string): string {
+  const s = status.trim();
+  if (!s) return '';
+  if (s.includes('หมดสิทธิ์') || s.includes('ไม่ผ่าน') || s.includes('พัก') || s.includes('ลาออก')) {
+    return 'badge-fail';
+  }
+  if (s.includes('มีสิทธิ์') || s.includes('ผ่าน') || s.includes('ครบ')) {
+    return 'badge-pass';
+  }
+  return 'badge-wait';
+}
+
+export function openPrintableSubmissionReportWindow(
+  rows: StudentSubmissionReportRow[],
+  meta: ReportExportMeta
+): boolean {
+  const win = window.open('', '_blank', 'width=1020,height=780');
   if (!win) return false;
 
   const levelLabel = meta.level === 'm-ton' ? 'มัธยมศึกษาตอนต้น (ม.ต้น)' : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
@@ -577,36 +532,36 @@ export function openPrintableReportWindow(rows: StudentReportRow[], meta: Report
     day: 'numeric',
   });
 
-  const totalCount = rows.length;
-  const ineligibleCount = rows.filter((r) => r.status === 'ineligible').length;
-  const warningCount = rows.filter((r) => r.status === 'warning').length;
-  const completeCount = rows.filter((r) => r.status === 'complete').length;
+  const extraCols = meta.columns.filter((c) => c.key !== 'stdId' && c.key !== 'stdName');
 
   const tableRowsHtml = rows
     .map((r, idx) => {
-      const statusBadge =
-        r.status === 'ineligible'
-          ? '<span class="badge-bad">หมดสิทธิ์สอบ</span>'
-          : r.status === 'warning'
-            ? '<span class="badge-warn">มีงานค้าง</span>'
-            : '<span class="badge-ok">มีสิทธิ์สอบ (ครบ)</span>';
+      const badgeCls = getStatusBadgeClass(r.manualStatus);
+      const statusHtml = r.manualStatus
+        ? `<span class="${badgeCls === 'badge-fail' ? 'badge-bad' : badgeCls === 'badge-pass' ? 'badge-ok' : 'badge-warn'}">${r.manualStatus}</span>`
+        : '<span style="color:#64748b;">ยังไม่กำหนด</span>';
 
       const missingHtml =
         r.missingLessons.length === 0
           ? '<span style="color:#059669;">ส่งครบทุกครั้ง</span>'
           : r.missingLessons
-              .map((m) => `• ${m.code} ${m.session}${m.attendedOnly ? ' (เช็คชื่อแล้ว ยังไม่ส่งใบงาน)' : ''}`)
+              .map((m) => `• ${m.code} ${m.session}${m.attendedOnly ? ' (ยังไม่ส่งใบงาน)' : ''}`)
               .join('<br/>');
+
+      const extraCellsHtml = extraCols
+        .map((c) => `<td>${getRosterCellValue(r.entry, c.key) || '-'}</td>`)
+        .join('');
 
       return `
         <tr>
           <td style="text-align:center;">${idx + 1}</td>
           <td style="font-family:monospace;font-weight:600;">${r.stdId}</td>
-          <td>${r.stdName}${r.groupName ? `<br/><small style="color:#64748b;">${r.groupName}</small>` : ''}</td>
+          <td>${r.stdName}${r.teacherNote ? `<br/><small style="color:#64748b;">หมายเหตุ: ${r.teacherNote}</small>` : ''}</td>
+          ${extraCellsHtml}
           <td style="text-align:center;">${r.completedCount} / ${r.totalLessons} (${r.submittedPercent}%)</td>
           <td style="text-align:center;font-weight:700;color:${r.missingCount > 0 ? '#be123c' : '#059669'};">${r.missingCount}</td>
           <td style="font-size:12px;line-height:1.45;">${missingHtml}</td>
-          <td style="text-align:center;">${statusBadge}</td>
+          <td style="text-align:center;">${statusHtml}</td>
         </tr>
       `;
     })
@@ -616,7 +571,7 @@ export function openPrintableReportWindow(rows: StudentReportRow[], meta: Report
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <title>รายงานตรวจสอบงานค้างและสิทธิ์สอบ ภาคเรียน ${meta.term}</title>
+  <title>รายงานตรวจสอบการส่งงานและสถานะนักศึกษา ภาคเรียน ${meta.term}</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; font-family: 'Noto Sans Thai', sans-serif; }
@@ -624,9 +579,6 @@ export function openPrintableReportWindow(rows: StudentReportRow[], meta: Report
     h1 { font-size: 18px; margin: 0 0 4px; text-align: center; }
     .sub { text-align: center; color: #475569; font-size: 13px; margin-bottom: 14px; }
     .meta-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
-    .stat-card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; text-align: center; }
-    .stat-card strong { display: block; font-size: 18px; margin-top: 2px; }
     table { width: 100%; border-collapse: collapse; margin-top: 8px; }
     th, td { border: 1px solid #cbd5e1; padding: 7px 8px; vertical-align: top; }
     th { background: #0f172a; color: #fff; font-size: 12px; }
@@ -645,34 +597,29 @@ export function openPrintableReportWindow(rows: StudentReportRow[], meta: Report
   <div class="no-print" style="margin-bottom:12px;text-align:right;">
     <button onclick="window.print()" style="padding:8px 16px;background:#4f46e5;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;">🖨️ พิมพ์ / บันทึกเป็น PDF</button>
   </div>
-  <h1>รายงานสรุปการส่งงานและตรวจสอบสิทธิ์สอบ (หมดสิทธิ์สอบ)</h1>
+  <h1>รายงานตรวจสอบการส่งงานและสถานะนักศึกษา</h1>
   <div class="sub">ศูนย์การเรียนชุมชน · ภาคเรียนที่ ${meta.term} · ระดับ${levelLabel}</div>
   <div class="meta-box">
     <div><strong>รายวิชา:</strong> ${meta.courseLabel}</div>
     <div><strong>ขอบเขตที่ตรวจ:</strong> ${meta.scopeLabel}</div>
-    <div><strong>เกณฑ์หมดสิทธิ์สอบ:</strong> ${meta.ruleLabel}</div>
+    <div><strong>จำนวนในรายงาน:</strong> ${rows.length} คน</div>
     <div><strong>วันที่ออกรายงาน:</strong> ${todayText}</div>
-  </div>
-  <div class="stats">
-    <div class="stat-card"><span>นักศึกษาทั้งหมด</span><strong>${totalCount} คน</strong></div>
-    <div class="stat-card"><span>ส่งงานครบ</span><strong style="color:#059669;">${completeCount} คน</strong></div>
-    <div class="stat-card"><span>มีงานค้าง (ยังมีสิทธิ์)</span><strong style="color:#d97706;">${warningCount} คน</strong></div>
-    <div class="stat-card" style="background:#fff1f2;border-color:#fda4af;"><span>เข้าข่ายหมดสิทธิ์สอบ</span><strong style="color:#be123c;">${ineligibleCount} คน</strong></div>
   </div>
   <table>
     <thead>
       <tr>
-        <th style="width:42px;">ที่</th>
+        <th style="width:40px;">ที่</th>
         <th style="width:105px;">รหัสนักศึกษา</th>
-        <th style="width:155px;">ชื่อ - นามสกุล</th>
-        <th style="width:100px;">ส่งแล้ว</th>
-        <th style="width:65px;">ค้างส่ง</th>
+        <th style="width:150px;">ชื่อ - นามสกุล</th>
+        ${extraCols.map((c) => `<th>${c.label}</th>`).join('')}
+        <th style="width:95px;">ส่งแล้ว</th>
+        <th style="width:60px;">ค้างส่ง</th>
         <th>รายการครั้งที่ค้างส่ง</th>
-        <th style="width:110px;">สถานะสิทธิ์สอบ</th>
+        <th style="width:115px;">สถานะ (ครูกำหนด)</th>
       </tr>
     </thead>
     <tbody>
-      ${tableRowsHtml || '<tr><td colspan="7" style="text-align:center;padding:16px;">ไม่มีข้อมูลนักศึกษาในเงื่อนไขที่เลือก</td></tr>'}
+      ${tableRowsHtml || `<tr><td colspan="${7 + extraCols.length}" style="text-align:center;padding:16px;">ไม่มีข้อมูลนักศึกษาในเงื่อนไขที่เลือก</td></tr>`}
     </tbody>
   </table>
   <div class="sign-area">
@@ -686,4 +633,9 @@ export function openPrintableReportWindow(rows: StudentReportRow[], meta: Report
 </html>`);
   win.document.close();
   return true;
+}
+
+export function validateImportedStdId(rawId: string): string {
+  const res = validateStudentId(rawId);
+  return res.valid ? '' : res.error;
 }
