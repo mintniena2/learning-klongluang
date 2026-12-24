@@ -1110,7 +1110,7 @@ header.site-header {
   font-weight: 600;
 }
 
-/* เกมจับคู่ */
+/* เกมทบทวนความรู้ (จับคู่ / เปิดการ์ด / เรียงลำดับ / แยกหมวดหมู่) */
 .matching-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1389,6 +1389,374 @@ header.site-header {
     font-size: 0.74rem;
     line-height: 1.32;
   }
+}
+
+/* เกมใหม่ 1: เรียงลำดับขั้นตอน / เหตุการณ์ (Sequence Builder) */
+.sequence-board {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.sequence-section {
+  background: #F8FAFC;
+  border: 1px solid var(--border-hairline);
+  border-radius: 15px;
+  padding: 14px;
+}
+
+.sequence-section-head {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin-bottom: 10px;
+}
+
+.sequence-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sequence-slot-btn {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  transition: all 0.16s ease;
+}
+
+.sequence-slot-btn.empty {
+  background: rgba(255, 255, 255, 0.75);
+  border: 1.5px dashed #CBD5E1;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.sequence-slot-btn.filled {
+  background: #FFFFFF;
+  border: 1.5px solid #818CF8;
+  color: var(--text-dark);
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.08);
+}
+.sequence-slot-btn.filled:hover {
+  border-color: var(--pastel-purple);
+  background: var(--pastel-purple-light);
+}
+
+.sequence-slot-btn.wrong {
+  background: #FFF1F2;
+  border: 1.5px solid #E11D48;
+  color: #9F1239;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sequence-slot-btn.correct {
+  background: var(--success-bg);
+  border: 1.5px solid #6EE7B7;
+  color: #065F46;
+  font-weight: 600;
+  cursor: default;
+}
+
+.sequence-num-pill {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: #0F172A;
+  color: #38BDF8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sequence-slot-btn.wrong .sequence-num-pill {
+  background: #E11D48;
+  color: #FFFFFF;
+}
+.sequence-slot-btn.correct .sequence-num-pill {
+  background: var(--success);
+  color: #FFFFFF;
+}
+
+.sequence-slot-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sequence-remove-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sequence-bank-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .sequence-bank-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.sequence-bank-card {
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1.5px solid #BAE6FD;
+  background: #FFFFFF;
+  color: var(--text-dark);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: all 0.16s ease;
+}
+.sequence-bank-card:hover:not(:disabled) {
+  border-color: var(--pastel-purple);
+  background: var(--pastel-purple-light);
+  transform: translateY(-1px);
+}
+.sequence-bank-card.used {
+  opacity: 0.36;
+  background: #F1F5F9;
+  border-color: #E2E8F0;
+  cursor: default;
+  text-decoration: line-through;
+}
+
+/* เกมใหม่ 2: แยกหมวดหมู่ไว / ใช่หรือหลอก (Category Sort) */
+.category-arena {
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.category-card-prompt {
+  background: linear-gradient(145deg, #0B1124 0%, #1E1B4B 100%);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  border-radius: 18px;
+  padding: 22px 18px;
+  text-align: center;
+  color: #FFFFFF;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.22);
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.category-card-prompt.is-correct {
+  background: linear-gradient(145deg, #064E3B 0%, #059669 100%);
+  border-color: #6EE7B7;
+  transform: scale(1.015);
+}
+
+.category-card-prompt.is-wrong {
+  background: linear-gradient(145deg, #881337 0%, #BE123C 100%);
+  border-color: #FDA4AF;
+}
+
+.category-card-badge {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #7DD3FC;
+  margin-bottom: 10px;
+}
+
+.category-streak-pill {
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #FDE047;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+}
+
+.category-card-text {
+  font-family: 'Prompt', 'Noto Sans Thai', sans-serif;
+  font-size: 1.06rem;
+  font-weight: 600;
+  line-height: 1.55;
+  color: #FFFFFF;
+  max-width: 640px;
+  margin: 0 auto;
+}
+@media (min-width: 640px) {
+  .category-card-text {
+    font-size: 1.18rem;
+  }
+}
+
+.category-card-sub {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 0.76rem;
+  color: #CBD5E1;
+}
+
+.category-buckets-grid {
+  display: grid;
+  gap: 10px;
+}
+.category-buckets-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.category-buckets-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.category-buckets-grid.cols-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 540px) {
+  .category-buckets-grid.cols-2,
+  .category-buckets-grid.cols-3,
+  .category-buckets-grid.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .category-buckets-grid.cols-3 > :last-child {
+    grid-column: span 2;
+  }
+}
+
+.category-bucket-btn {
+  min-height: 74px;
+  padding: 14px 12px;
+  border-radius: 15px;
+  border: 2px solid transparent;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.38;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.category-bucket-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+.category-bucket-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.category-bucket-btn.cat-theme-0 {
+  background: #ECFDF5;
+  border-color: #34D399;
+  color: #065F46;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.12);
+}
+.category-bucket-btn.cat-theme-1 {
+  background: #FFF1F2;
+  border-color: #FB7185;
+  color: #9F1239;
+  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.12);
+}
+.category-bucket-btn.cat-theme-2 {
+  background: #EEF2FF;
+  border-color: #818CF8;
+  color: #3730A3;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.12);
+}
+.category-bucket-btn.cat-theme-3 {
+  background: #FFFBEB;
+  border-color: #FBBF24;
+  color: #92400E;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.12);
+}
+
+.category-done-banner {
+  background: var(--success-bg);
+  border: 1.5px solid #A7F3D0;
+  border-radius: 16px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+/* กล่องอธิบายโครงสร้างคะแนน 100 คะแนน (หน้าดูผลสอบ) */
+.score-formula-card {
+  margin-top: 16px;
+  background: #F8FAFC;
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.score-formula-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-dark);
+  margin-bottom: 12px;
+}
+
+.score-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (min-width: 640px) {
+  .score-breakdown-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.score-pill-box {
+  background: #FFFFFF;
+  border: 1px solid var(--border-hairline);
+  border-top: 3px solid var(--pastel-purple);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.score-pill-box span {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.score-pill-box strong {
+  font-size: 0.96rem;
+  color: var(--text-dark);
+}
+.score-pill-box.pink { border-top-color: #EC4899; }
+.score-pill-box.teal { border-top-color: #10B981; }
+.score-pill-box.purple { border-top-color: #6366F1; }
+.score-pill-box.orange { border-top-color: #F59E0B; }
+
+.score-formula-explain {
+  background: #FFFFFF;
+  border: 1px dashed var(--border-soft);
+  border-radius: 11px;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+  line-height: 1.55;
 }
 
 .btn {
@@ -1833,6 +2201,7 @@ footer {
   border: 1px solid #A7F3D0;
   white-space: nowrap;
 }
+
 /* =========================================================
    TOP LEADERBOARD HORIZONTAL SLIDER (HOME SHOWCASE)
    ========================================================= */
@@ -1963,7 +2332,6 @@ footer {
   border-color: transparent;
 }
 
-/* รางสไลด์ด้านข้าง */
 .leaderboard-slider-track {
   display: flex;
   gap: 14px;
