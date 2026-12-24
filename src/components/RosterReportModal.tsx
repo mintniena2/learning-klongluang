@@ -39,6 +39,12 @@ interface RosterReportModalProps {
     nextRoster: RosterStudentEntry[],
     nextColumns: RosterColumnDef[]
   ) => Promise<void>;
+  onRefreshCloud: () => Promise<void>;
+  onMergeWrongIdRecords: (
+    wrongStdId: string,
+    correctStdId: string,
+    correctStdName: string
+  ) => Promise<number>;
   onAlert: (message: string, title?: string) => void;
 }
 
@@ -52,6 +58,8 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
   roster,
   rosterColumns,
   onSaveRoster,
+  onRefreshCloud,
+  onMergeWrongIdRecords,
   onAlert,
 }) => {
   const [activeTab, setActiveTab] = useState<'roster' | 'report'>('roster');
@@ -73,7 +81,12 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
   const [manualDraft, setManualDraft] = useState<Record<string, string>>({});
   const [rosterSearch, setRosterSearch] = useState('');
 
-  // แท็บ 2: ตรวจสอบงานค้าง + ครูกำหนดสถานะเอง
+  // ขั้นตอนที่ 2: กดปุ่มเชื่อมโยงใบงาน (ไม่เหมารวมก่อนกด)
+  const [linkedTimestamps, setLinkedTimestamps] = useState<Record<string, string>>({});
+  const [linkingBusy, setLinkingBusy] = useState(false);
+  const [mergingWrongId, setMergingWrongId] = useState<string | null>(null);
+
+  // แท็บ 2: ตัวกรอง & กำหนดสถานะเอง
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [lessonScope, setLessonScope] = useState<'unlocked' | 'all'>('unlocked');
   const [completionRule, setCompletionRule] = useState<'assignment_or_inclass' | 'assignment_and_quiz'>(
@@ -92,6 +105,9 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
+
+  const termLevelKey = `${selectedTerm}__${selectedLevel}`;
+  const linkedTimeText = linkedTimestamps[termLevelKey] || '';
 
   const termOptions = useMemo(() => {
     const set = new Set<string>(DEFAULT_TERMS);
@@ -173,6 +189,8 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     let list = reportRows;
     if (reportFilter === 'unset') {
       list = list.filter((r) => !r.manualStatus);
+    } else if (reportFilter === 'mismatch') {
+      list = list.filter((r) => r.nameMismatchCandidates.length > 0);
     } else if (reportFilter === 'has_missing') {
       list = list.filter((r) => r.missingCount > 0);
     } else if (reportFilter === 'never_submitted') {
@@ -210,7 +228,18 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     const ineligibleMarked = reportRows.filter((r) =>
       r.manualStatus.includes('หมดสิทธิ์')
     ).length;
-    return { total, neverSubmitted, hasMissing, complete, unsetStatus, ineligibleMarked };
+    const mismatchCount = reportRows.filter(
+      (r) => r.nameMismatchCandidates.length > 0
+    ).length;
+    return {
+      total,
+      neverSubmitted,
+      hasMissing,
+      complete,
+      unsetStatus,
+      ineligibleMarked,
+      mismatchCount,
+    };
   }, [reportRows]);
 
   const mappedPreviewEntries = useMemo(() => {
@@ -218,6 +247,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     const dataRows = firstRowIsHeader ? rawMatrix.slice(1) : rawMatrix;
     return dataRows
       .map((cells, rIdx) => {
+        let rawStdIdCell = '';
         let entry: RosterStudentEntry = {
           stdId: '',
           stdName: '',
@@ -231,6 +261,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
         cells.forEach((cellVal, cIdx) => {
           const targetKey = colMapping[cIdx];
           if (!targetKey || targetKey === '__SKIP__') return;
+          if (targetKey === 'stdId') rawStdIdCell = cellVal;
           entry = setRosterCellValue(entry, targetKey, cellVal);
         });
         if (!entry.stdName.trim()) {
@@ -249,10 +280,15 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
         return {
           rowKey: `prev_${rIdx}`,
           entry,
-          idError: validateImportedStdId(entry.stdId),
+          idError: validateImportedStdId(entry.stdId, rawStdIdCell),
         };
       })
-      .filter((item) => item.entry.stdId !== '' || item.entry.stdName !== '' || Object.values(item.entry.extraFields || {}).some(Boolean));
+      .filter(
+        (item) =>
+          item.entry.stdId !== '' ||
+          item.entry.stdName !== '' ||
+          Object.values(item.entry.extraFields || {}).some(Boolean)
+      );
   }, [rawMatrix, firstRowIsHeader, colMapping, selectedLevel, selectedTerm, rosterColumns]);
 
   if (!isOpen) return null;
@@ -274,6 +310,42 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
       scopeLabel,
       columns: rosterColumns,
     };
+  };
+
+  // ---------- กดปุ่มเชื่อมโยงข้อมูลใบงาน (ซิงค์ล่าสุดก่อนเชื่อม) ----------
+  const handleLinkSubmissions = async () => {
+    setLinkingBusy(true);
+    setStatusBanner('');
+    await onRefreshCloud();
+    const nowText = new Date().toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    setLinkedTimestamps((prev) => ({
+      ...prev,
+      [termLevelKey]: nowText,
+    }));
+    setLinkingBusy(false);
+    setStatusBanner(
+      `ซิงค์ข้อมูลล่าสุดและเชื่อมโยงรายชื่อเทอม ${selectedTerm} (${selectedLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}) กับใบงานเรียบร้อยแล้ว!`
+    );
+  };
+
+  const handleMergeWrongId = async (
+    wrongStdId: string,
+    correctStdId: string,
+    correctStdName: string
+  ) => {
+    setMergingWrongId(`${wrongStdId}__${correctStdId}`);
+    const movedCount = await onMergeWrongIdRecords(
+      wrongStdId,
+      correctStdId,
+      correctStdName
+    );
+    setMergingWrongId(null);
+    setStatusBanner(
+      `รวมข้อมูล ${movedCount} รายการ จากรหัส "${wrongStdId}" เข้าสู่รหัสจริง "${correctStdId} (${correctStdName})" เรียบร้อยแล้ว! (ข้อมูลคะแนนและใบงานทั้งหมดถูกย้ายตามมาครบ)`
+    );
   };
 
   // ---------- จัดการคอลัมน์ (เพิ่ม / ลบ) ----------
@@ -428,7 +500,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setColMapping([]);
     setPasteText('');
     setStatusBanner(
-      `นำเข้ารายชื่อนักศึกษาเทอม ${selectedTerm} สำเร็จ ${validMappedRows.length} คน และเชื่อมกับระบบส่งงานแล้ว (สถานะยังเป็น "ยังไม่กำหนด" จนกว่าครูจะเลือก)`
+      `นำเข้ารายชื่อนักศึกษาเทอม ${selectedTerm} สำเร็จ ${validMappedRows.length} คน! ขั้นต่อไปให้กดปุ่ม "🔗 เชื่อมโยงข้อมูลกับใบงานที่ส่งแล้ว" ในแท็บที่ 2 ครับ`
     );
     setActiveTab('report');
   };
@@ -532,7 +604,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setStatusBanner(`ล้างรายชื่อเทอม ${selectedTerm} เรียบร้อยแล้ว`);
   };
 
-  // ---------- ครูกำหนดสถานะเอง (รายคน / หลายคนพร้อมกัน) ----------
+  // ---------- ครูกำหนดสถานะเอง ----------
   const handleSetStudentStatusAndNote = async (
     targetEntry: RosterStudentEntry,
     patch: { manualStatus?: string; teacherNote?: string }
@@ -603,13 +675,13 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
         >
           <div>
             <h3 style={{ color: 'var(--pastel-purple)', fontSize: '1.18rem' }}>
-              <i className="fa-solid fa-clipboard-user"></i> ระบบรายชื่อทั้งเทอม &amp; ตรวจสอบการส่งงาน (ครูกำหนดสถานะเอง)
+              <i className="fa-solid fa-clipboard-user"></i> ระบบรายชื่อทั้งเทอม &amp; เชื่อมโยงใบงาน (ปลอดภัยต่อเด็ก 100%)
             </h3>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              1) นำเข้ารายชื่อเด็กทั้งเทอม (เพิ่ม/ลดคอลัมน์เองได้) → 2) เชื่อมดูยอดส่งงานด้วยรหัสนักศึกษา → 3) ครูเป็นผู้เลือกสถานะเอง
+              ขั้นที่ 1: นำเข้ารายชื่อทั้งเทอม → ขั้นที่ 2: กดปุ่มเชื่อมโยงใบงาน (มีระบบสแกนชื่อกันคนกรอกรหัสผิด) → ขั้นที่ 3: ครูเลือกสถานะเอง
             </p>
           </div>
-          <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={onClose}>
+          <button type="button" className="btn btn-sm btn-secondary" disabled={busy || linkingBusy} onClick={onClose}>
             <i className="fa-solid fa-xmark"></i> ปิดหน้าต่าง
           </button>
         </div>
@@ -708,7 +780,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
             className={`cms-tab-btn ${activeTab === 'report' ? 'active' : ''}`}
             onClick={() => setActiveTab('report')}
           >
-            <i className="fa-solid fa-link"></i> 2. ตรวจสอบงานในระบบ &amp; กำหนดสถานะ ({rosterForSelection.length} คน)
+            <i className="fa-solid fa-link"></i> 2. เชื่อมโยงใบงาน &amp; กำหนดสถานะ ({rosterForSelection.length} คน)
           </button>
         </div>
 
@@ -717,7 +789,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
            ============================================================ */}
         {activeTab === 'roster' && (
           <div>
-            {/* ส่วนจัดการคอลัมน์นำเข้า */}
             <div className="cms-subcard" style={{ marginBottom: '14px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                 <div>
@@ -805,7 +876,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             </div>
 
-            {/* ส่วนอัปโหลด Excel / วางตาราง */}
             <div className="excel-drop-zone" style={{ marginBottom: '14px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                 <div>
@@ -899,7 +969,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             )}
 
-            {/* ส่วนจับคู่คอลัมน์ & พรีวิว */}
             {rawMatrix.length > 0 && (
               <div className="cms-subcard" style={{ borderColor: '#A7F3D0', background: '#F6FEF9', marginBottom: '14px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
@@ -1001,7 +1070,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
                   <span className="badge badge-pass">พร้อมนำเข้า: {validMappedRows.length} คน</span>
                   {invalidMappedRows.length > 0 && (
-                    <span className="badge badge-fail">รหัสไม่ถูกต้อง (ข้าม): {invalidMappedRows.length} แถว</span>
+                    <span className="badge badge-fail">รหัสมีปัญหา (ข้าม): {invalidMappedRows.length} แถว</span>
                   )}
                 </div>
 
@@ -1042,7 +1111,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             )}
 
-            {/* เพิ่มรายบุคคลตามคอลัมน์ที่ครูตั้งไว้ */}
             <div className="cms-subcard" style={{ marginBottom: '14px' }}>
               <h4 style={{ fontSize: '0.9rem', color: 'var(--pastel-purple)', marginBottom: '8px' }}>
                 <i className="fa-solid fa-user-plus"></i> เพิ่มนักศึกษารายบุคคลเข้าเทอม {selectedTerm}
@@ -1080,7 +1148,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             </div>
 
-            {/* ตารางรายชื่อที่บันทึกไว้ในเทอม */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                 <h4 style={{ fontSize: '0.92rem', color: 'var(--text-dark)', margin: 0 }}>
@@ -1195,7 +1262,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
         )}
 
         {/* ============================================================
-            TAB 2: ตรวจสอบงานในระบบส่งงาน + ครูเป็นคนกำหนดสถานะเอง
+            TAB 2: กดปุ่มเชื่อมโยงใบงาน + สแกนชื่อกันพลาด + ครูกำหนดสถานะเอง
            ============================================================ */}
         {activeTab === 'report' && (
           <div>
@@ -1214,14 +1281,131 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   กรุณานำเข้ารายชื่อเด็กทั้งเทอม {selectedTerm} ({selectedLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}) ก่อนครับ
                 </h4>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
-                  เมื่อนำเข้ารายชื่อแล้ว ระบบจะใช้รหัสนักศึกษาเป็นตัวเชื่อมเพื่อดึงประวัติส่งงานมาให้ครูตรวจสอบและกำหนดสถานะเอง
+                  เมื่อนำเข้ารายชื่อแล้ว ค่อยมากดปุ่มเชื่อมโยงกับใบงานที่ส่งแล้วในหน้านี้ครับ
                 </p>
                 <button type="button" className="btn btn-sm" onClick={() => setActiveTab('roster')}>
                   <i className="fa-solid fa-file-excel"></i> ไปหน้า "นำเข้ารายชื่อทั้งเทอม"
                 </button>
               </div>
+            ) : !linkedTimeText ? (
+              /* ขั้นที่ 2: ยังไม่ได้กดปุ่มเชื่อมโยง -> ให้ครูกดปุ่มเชื่อมโยงข้อมูลล่าสุดก่อน */
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '34px 20px',
+                  background: 'linear-gradient(145deg, #F8FAFC 0%, #EEF2FF 100%)',
+                  border: '1.5px solid #C7D2FE',
+                  borderRadius: '18px',
+                }}
+              >
+                <div
+                  style={{
+                    width: '60px',
+                    height: '60px',
+                    borderRadius: '18px',
+                    background: 'linear-gradient(135deg, #4F46E5, #06B6D4)',
+                    color: 'white',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 14px',
+                    fontSize: '1.6rem',
+                    boxShadow: '0 8px 20px rgba(79, 70, 229, 0.25)',
+                  }}
+                >
+                  <i className="fa-solid fa-link"></i>
+                </div>
+                <h4 style={{ fontSize: '1.12rem', color: 'var(--text-dark)', marginBottom: '6px' }}>
+                  พร้อมเชื่อมโยงรายชื่อเทอม {selectedTerm} ({rosterForSelection.length} คน) กับใบงานที่ส่งแล้ว
+                </h4>
+                <p style={{ fontSize: '0.86rem', color: 'var(--text-body)', maxWidth: '580px', margin: '0 auto 16px', lineHeight: 1.6 }}>
+                  เมื่อกดปุ่มด้านล่าง ระบบจะ <strong>ซิงค์ข้อมูลล่าสุดจาก Google Sheets</strong> แล้วจับคู่ด้วย <strong>รหัสนักศึกษา</strong> พร้อมระบบ <strong>สแกนชื่อ-นามสกุลกันพลาด</strong> (กรณีเด็กพิมพ์รหัสผิด จะแจ้งเตือนให้ครูรวมงานได้ทันที ไม่ขึ้นว่าไม่ส่งงานมั่ว)
+                </p>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ maxWidth: '380px', margin: '0 auto' }}
+                  disabled={linkingBusy}
+                  onClick={handleLinkSubmissions}
+                >
+                  {linkingBusy ? (
+                    <>
+                      <i className="fa-solid fa-spinner fa-spin"></i> กำลังซิงค์ Google Sheets และเชื่อมโยงใบงาน...
+                    </>
+                  ) : (
+                    <>
+                      <i className="fa-solid fa-link"></i> กดเชื่อมโยงข้อมูลกับใบงานที่ส่งแล้ว
+                    </>
+                  )}
+                </button>
+              </div>
             ) : (
               <div>
+                {/* แถบสถานะการเชื่อมโยง + ปุ่มซิงค์/เชื่อมโยงซ้ำ */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    background: '#EEF2FF',
+                    border: '1px solid #C7D2FE',
+                    marginBottom: '12px',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <span style={{ color: 'var(--pastel-purple-dark)', fontWeight: 600 }}>
+                    <i className="fa-solid fa-link"></i> เชื่อมโยงข้อมูลกับใบงานล่าสุดแล้ว (เวลา {linkedTimeText} น.)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={linkingBusy}
+                    onClick={handleLinkSubmissions}
+                  >
+                    <i className={`fa-solid fa-arrows-rotate ${linkingBusy ? 'fa-spin' : ''}`}></i>{' '}
+                    {linkingBusy ? 'กำลังอัปเดต...' : 'ซิงค์และเชื่อมโยงล่าสุดอีกครั้ง'}
+                  </button>
+                </div>
+
+                {/* แจ้งเตือนสำคัญ: กรณีพบชื่อเดียวกันส่งงานไว้ในรหัสอื่น */}
+                {reportStats.mismatchCount > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '8px',
+                      padding: '11px 14px',
+                      borderRadius: '12px',
+                      background: '#FFF7ED',
+                      border: '1.5px solid #FB923C',
+                      color: '#9A3412',
+                      fontSize: '0.83rem',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    <span>
+                      <i className="fa-solid fa-shield-halved"></i>{' '}
+                      <strong>ตรวจพบ {reportStats.mismatchCount} คนที่มีชื่อส่งงานอยู่ภายใต้ "รหัสอื่น"!</strong> (คาดว่าเด็กพิมพ์รหัสผิดตอนส่งงาน) — กดดูแล้วคลิก <strong>&ldquo;รวมงานมารหัสจริง&rdquo;</strong> ในตารางได้เลยครับ เพื่อไม่ให้เด็กเสียสิทธิ์โดยไม่ตั้งใจ
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      style={{ background: reportFilter === 'mismatch' ? 'var(--pastel-purple)' : '#EA580C' }}
+                      onClick={() => setReportFilter(reportFilter === 'mismatch' ? 'all' : 'mismatch')}
+                    >
+                      {reportFilter === 'mismatch'
+                        ? 'แสดงทุกคน'
+                        : `กรองดูเฉพาะ ${reportStats.mismatchCount} คนนี้`}
+                    </button>
+                  </div>
+                )}
+
                 <div className="cms-subcard" style={{ marginBottom: '12px' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
                     <div className="input-group" style={{ marginBottom: 0 }}>
@@ -1322,6 +1506,9 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     {[
                       { id: 'all', label: `ทั้งหมด (${reportStats.total})` },
+                      ...(reportStats.mismatchCount > 0
+                        ? [{ id: 'mismatch', label: `🔗 พบงานในรหัสอื่น (${reportStats.mismatchCount})` }]
+                        : []),
                       { id: 'unset', label: `ยังไม่กำหนดสถานะ (${reportStats.unsetStatus})` },
                       { id: 'never_submitted', label: `😶 ไม่ส่งเลย 0 งาน (${reportStats.neverSubmitted})` },
                       { id: 'has_missing', label: `⚠️ มีงานค้าง (${reportStats.hasMissing})` },
@@ -1331,6 +1518,11 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                         key={chip.id}
                         type="button"
                         className={`btn btn-xs ${reportFilter === chip.id ? '' : 'btn-outline'}`}
+                        style={
+                          chip.id === 'mismatch' && reportFilter !== 'mismatch'
+                            ? { borderColor: '#FB923C', color: '#9A3412' }
+                            : undefined
+                        }
                         onClick={() => setReportFilter(chip.id)}
                       >
                         {chip.label}
@@ -1486,7 +1678,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                         {rosterColumns.map((col) => (
                           <th key={col.key}>{col.label}</th>
                         ))}
-                        <th>ส่งแล้ว / ค้าง</th>
+                        <th>ส่งแล้ว (แยกวิชา)</th>
                         <th>รายการงานที่ค้าง</th>
                         <th style={{ minWidth: '175px' }}>สถานะ (ครูกำหนดเอง)</th>
                         <th style={{ minWidth: '140px' }}>หมายเหตุครู</th>
@@ -1505,7 +1697,14 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                           const isChecked = selectedStdIdsForBulk.includes(row.stdId);
 
                           return (
-                            <tr key={row.stdId}>
+                            <tr
+                              key={row.stdId}
+                              style={
+                                row.nameMismatchCandidates.length > 0
+                                  ? { background: '#FFF7ED' }
+                                  : undefined
+                              }
+                            >
                               <td>
                                 <input
                                   type="checkbox"
@@ -1531,7 +1730,17 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                                             className="badge badge-fail"
                                             style={{ fontSize: '0.64rem', padding: '1px 5px', marginTop: '3px' }}
                                           >
-                                            ยังไม่เคยเข้าระบบ
+                                            ไม่พบในรหัสนี้
+                                          </span>
+                                        </div>
+                                      )}
+                                      {row.extraOtherLessonCount > 0 && (
+                                        <div>
+                                          <span
+                                            className="badge badge-wait"
+                                            style={{ fontSize: '0.64rem', padding: '1px 5px', marginTop: '3px' }}
+                                          >
+                                            +มีงานในครั้งที่ล็อค {row.extraOtherLessonCount} ครั้ง
                                           </span>
                                         </div>
                                       )}
@@ -1555,8 +1764,73 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                                 >
                                   ค้าง {row.missingCount} งาน
                                 </small>
+                                {row.subjectBreakdown.length > 1 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '4px' }}>
+                                    {row.subjectBreakdown.map((sb) => (
+                                      <span
+                                        key={sb.code}
+                                        style={{
+                                          fontSize: '0.66rem',
+                                          padding: '1px 5px',
+                                          borderRadius: '5px',
+                                          background: sb.completed === sb.total ? '#ECFDF5' : '#F1F5F9',
+                                          color: sb.completed === sb.total ? '#065F46' : '#475569',
+                                          border: '1px solid #CBD5E1',
+                                        }}
+                                      >
+                                        {sb.code}: {sb.completed}/{sb.total}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td>
+                                {/* แจ้งเตือนพร้อมปุ่มดึงงาน ถ้านักศึกษากรอกรหัสผิด */}
+                                {row.nameMismatchCandidates.length > 0 && (
+                                  <div style={{ marginBottom: '6px' }}>
+                                    {row.nameMismatchCandidates.map((cand) => {
+                                      const mKey = `${cand.wrongStdId}__${row.stdId}`;
+                                      return (
+                                        <div
+                                          key={cand.wrongStdId}
+                                          style={{
+                                            background: '#FFEDD5',
+                                            border: '1px solid #FB923C',
+                                            borderRadius: '8px',
+                                            padding: '6px 8px',
+                                            fontSize: '0.74rem',
+                                            marginBottom: '4px',
+                                            color: '#9A3412',
+                                          }}
+                                        >
+                                          <div>
+                                            <i className="fa-solid fa-triangle-exclamation"></i>{' '}
+                                            พบชื่อนี้ส่งงานไว้ที่รหัส <strong className="font-mono-num">{cand.wrongStdId}</strong> ({cand.submittedCount} งาน)
+                                          </div>
+                                          <button
+                                            type="button"
+                                            className="btn btn-xs"
+                                            style={{ background: '#EA580C', marginTop: '4px' }}
+                                            disabled={mergingWrongId === mKey}
+                                            onClick={() =>
+                                              handleMergeWrongId(
+                                                cand.wrongStdId,
+                                                row.stdId,
+                                                row.stdName
+                                              )
+                                            }
+                                          >
+                                            <i className={`fa-solid ${mergingWrongId === mKey ? 'fa-spinner fa-spin' : 'fa-code-merge'}`}></i>{' '}
+                                            {mergingWrongId === mKey
+                                              ? 'กำลังรวมข้อมูล...'
+                                              : `รวมงานจาก ${cand.wrongStdId} มารหัสนี้`}
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
                                 {row.missingLessons.length === 0 ? (
                                   <span style={{ color: 'var(--success)', fontSize: '0.8rem', fontWeight: 600 }}>
                                     <i className="fa-solid fa-circle-check"></i> ส่งครบ
@@ -1653,3 +1927,4 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     </div>
   );
 };
+```
