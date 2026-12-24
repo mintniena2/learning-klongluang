@@ -50,7 +50,74 @@ export const DEFAULT_CMS_SETTINGS: CmsSettings = {
 };
 
 export function normalizeStdId(id: unknown): string {
-  return String(id ?? '').trim().replace(/^0+/, '');
+  const s = String(id ?? '').trim();
+  if (!s || s.startsWith('__')) return s;
+  return s.replace(/[\s\-'\u200B\u00A0]/g, '').replace(/^0+/, '');
+}
+
+export function parseCourseLevelValue(val: unknown): CourseLevel | null {
+  const s = String(val ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s) return null;
+  if (
+    s === 'm-ปลาย' ||
+    s === 'ม.ปลาย' ||
+    s === 'มัธยมปลาย' ||
+    s === 'มัธยมศึกษาตอนปลาย' ||
+    s.includes('ตอนปลาย') ||
+    s.includes('ม.ปลาย')
+  ) {
+    return 'm-ปลาย';
+  }
+  if (
+    s === 'm-ton' ||
+    s === 'ม.ต้น' ||
+    s === 'มัธยมต้น' ||
+    s === 'มัธยมศึกษาตอนต้น' ||
+    s.includes('ตอนต้น') ||
+    s.includes('ม.ต้น')
+  ) {
+    return 'm-ton';
+  }
+  return null;
+}
+
+export function reconcileRosterLevels(
+  roster: RosterStudentEntry[],
+  columns: RosterColumnDef[] = loadRosterColumnsLocal()
+): RosterStudentEntry[] {
+  const levelColKeys = columns
+    .filter((c) => {
+      const lbl = c.label.toLowerCase();
+      return lbl.includes('ระดับ') || lbl.includes('level') || lbl.includes('ช่วงชั้น');
+    })
+    .map((c) => c.key);
+
+  return roster.map((entry) => {
+    const extra = entry.extraFields || {};
+    let detected: CourseLevel | null = null;
+
+    for (const k of levelColKeys) {
+      if (extra[k]) {
+        detected = parseCourseLevelValue(extra[k]);
+        if (detected) break;
+      }
+    }
+
+    if (!detected) {
+      for (const val of Object.values(extra)) {
+        const parsed = parseCourseLevelValue(val);
+        if (parsed) {
+          detected = parsed;
+          break;
+        }
+      }
+    }
+
+    if (detected && detected !== entry.level) {
+      return { ...entry, level: detected };
+    }
+    return entry;
+  });
 }
 
 export function sanitizeStudentIdInput(raw: string): string {
@@ -195,7 +262,7 @@ export function loadRosterLocal(): RosterStudentEntry[] {
   try {
     const raw = localStorage.getItem(ROSTER_CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? reconcileRosterLevels(parsed) : [];
   } catch {
     return [];
   }
@@ -203,7 +270,8 @@ export function loadRosterLocal(): RosterStudentEntry[] {
 
 export function saveRosterLocal(roster: RosterStudentEntry[]): void {
   try {
-    localStorage.setItem(ROSTER_CACHE_KEY, JSON.stringify(roster));
+    const clean = reconcileRosterLevels(roster);
+    localStorage.setItem(ROSTER_CACHE_KEY, JSON.stringify(clean));
   } catch {
     // ignore
   }
@@ -524,9 +592,10 @@ export async function saveRosterToCloud(
   roster: RosterStudentEntry[],
   columns?: RosterColumnDef[]
 ): Promise<void> {
-  saveRosterLocal(roster);
   const colsToSave = columns && columns.length > 0 ? columns : loadRosterColumnsLocal();
   saveRosterColumnsLocal(colsToSave);
+  const reconciledRoster = reconcileRosterLevels(roster, colsToSave);
+  saveRosterLocal(reconciledRoster);
 
   const cloudRow: StudentRecord = {
     stdId: '__SYSTEM_ROSTER__',
@@ -535,16 +604,16 @@ export async function saveRosterToCloud(
     lessonId: '__STUDENT_ROSTER__',
     courseCode: 'SYSTEM',
     session: 'รายชื่อประจำเทอม',
-    lessonTitle: `รายชื่อนักศึกษา (${roster.length} คน)`,
+    lessonTitle: `รายชื่อนักศึกษา (${reconciledRoster.length} คน)`,
     attendedAt: new Date().toLocaleString('th-TH'),
     quizAttempts: 0,
     bestQuizScore: 0,
     quizPassed: false,
     assignmentAnswers: {
       columns: colsToSave,
-      items: roster,
+      items: reconciledRoster,
     },
-    assignmentScore: roster.length,
+    assignmentScore: reconciledRoster.length,
     teacherFeedback: 'STUDENT_ROSTER',
   };
 
@@ -785,6 +854,7 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
               };
             })
             .filter((x) => x.stdId !== '');
+          rosterList = reconcileRosterLevels(rosterList, rosterColumns);
           saveRosterLocal(rosterList);
         }
         return;
@@ -895,6 +965,8 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
     saveCachedRecords(cleanedRecords);
     saveCachedTrash(finalTrash);
     saveLessonOverridesLocal(lessonOverrides);
+
+    rosterList = reconcileRosterLevels(rosterList, rosterColumns);
 
     return {
       ok: true,
