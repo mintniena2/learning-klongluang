@@ -3,15 +3,23 @@ import { InClassModal } from './components/InClassModal';
 import { TeacherCmsModal } from './components/TeacherCmsModal';
 import { TrashModal } from './components/TrashModal';
 import { TopLeaderboardSlider } from './components/TopLeaderboardSlider';
-import { getLessonMatchingPairs, isFlipGameLesson } from './data/coursesData';
+import {
+  getLessonCategoryGame,
+  getLessonGameMode,
+  getLessonMatchingPairs,
+  getLessonSequenceSteps,
+} from './data/coursesData';
 import type {
   AiGradeResult,
+  CategoryGameItem,
   CmsSettings,
   CourseLevel,
   CoursesByLevel,
   Lesson,
+  LessonGameMode,
   MaintenanceState,
   MatchingPair,
+  SequenceStep,
   StudentRecord,
   TermAttendanceEntry,
   TrashedRecord,
@@ -327,6 +335,7 @@ export default function App() {
   const [readLiked, setReadLiked] = useState(false);
   const readTimerRef = useRef<number | null>(null);
 
+  // เกมทบทวนก่อนทำใบงาน (รองรับ 4 โหมด: matching, flip, sequence, category)
   const [matchingCompleted, setMatchingCompleted] = useState(false);
   const [matchingPairs, setMatchingPairs] = useState<MatchingPair[]>([]);
   const [matchingLeftOrder, setMatchingLeftOrder] = useState<MatchingPair[]>([]);
@@ -348,6 +357,20 @@ export default function App() {
   const [flipDeck, setFlipDeck] = useState<FlipCardItem[]>([]);
   const [flippedCardUids, setFlippedCardUids] = useState<string[]>([]);
   const [flipMismatchUids, setFlipMismatchUids] = useState<string[]>([]);
+
+  // โหมด 3: เกมเรียงลำดับขั้นตอน (Sequence)
+  const [sequenceTargetSteps, setSequenceTargetSteps] = useState<SequenceStep[]>([]);
+  const [sequenceBank, setSequenceBank] = useState<SequenceStep[]>([]);
+  const [sequencePlacedIds, setSequencePlacedIds] = useState<string[]>([]);
+  const [sequenceWrongSlotIndices, setSequenceWrongSlotIndices] = useState<number[]>([]);
+
+  // โหมด 4: เกมแยกหมวดหมู่ไว (Category Sort)
+  const [categoryNames, setCategoryNames] = useState<string[]>([]);
+  const [categoryQueue, setCategoryQueue] = useState<CategoryGameItem[]>([]);
+  const [categoryTotalCount, setCategoryTotalCount] = useState(0);
+  const [categoryDoneCount, setCategoryDoneCount] = useState(0);
+  const [categoryStreak, setCategoryStreak] = useState(0);
+  const [categoryCardStatus, setCategoryCardStatus] = useState<'idle' | 'correct' | 'wrong'>('idle');
 
   const [assignAnswers, setAssignAnswers] = useState<Record<number, string>>({});
   const [assignSaveBusy, setAssignSaveBusy] = useState(false);
@@ -489,7 +512,7 @@ export default function App() {
   const navigate = useCallback(
     (target: ViewId) => {
       if (target === 'view-step-assignment' && !matchingCompleted) {
-        showNotice('กรุณาเล่นเกมจับคู่ความรู้ให้ครบทุกคู่ก่อนเข้าทำใบงานครับ');
+        showNotice('กรุณาเล่นเกมทบทวนความรู้ให้ผ่านก่อนเข้าทำใบงานครับ');
         return;
       }
       if (target !== 'view-step-read' && readTimerRef.current) {
@@ -702,16 +725,42 @@ export default function App() {
 
   const goToMatchingGameStep = () => {
     if (!currentLesson) return;
-    const pairs = getLessonMatchingPairs(currentLesson);
-    const flipMode = isFlipGameLesson(currentLesson);
+    const mode: LessonGameMode = getLessonGameMode(currentLesson);
 
-    setMatchingPairs(pairs);
-    setMatchedPairIds(matchingCompleted ? pairs.map((p) => p.id) : []);
     setMatchingMistakes(0);
     setMatchingLockedAnim(false);
     setMismatchPair({ left: null, right: null });
 
-    if (flipMode) {
+    if (mode === 'sequence') {
+      const steps = getLessonSequenceSteps(currentLesson);
+      setSequenceTargetSteps(steps);
+      setSequenceBank(shuffleList(steps));
+      setSequencePlacedIds(matchingCompleted ? steps.map((s) => s.id) : []);
+      setSequenceWrongSlotIndices([]);
+      setMatchingFeedback({
+        type: matchingCompleted ? 'success' : 'info',
+        text: matchingCompleted
+          ? 'ผ่านเกมเรียงลำดับแล้ว สามารถกดไปทำใบงานด้านล่างได้ทันที'
+          : 'แตะเลือกการ์ดด้านล่างตามลำดับที่ถูกต้อง (1 → 2 → 3...) แล้วกดปุ่ม "ตรวจลำดับ"',
+      });
+    } else if (mode === 'category') {
+      const cfg = getLessonCategoryGame(currentLesson);
+      setCategoryNames(cfg.categories);
+      setCategoryTotalCount(cfg.items.length);
+      setCategoryQueue(matchingCompleted ? [] : shuffleList(cfg.items));
+      setCategoryDoneCount(matchingCompleted ? cfg.items.length : 0);
+      setCategoryStreak(0);
+      setCategoryCardStatus('idle');
+      setMatchingFeedback({
+        type: matchingCompleted ? 'success' : 'info',
+        text: matchingCompleted
+          ? 'ผ่านเกมแยกหมวดหมู่แล้ว สามารถกดไปทำใบงานด้านล่างได้ทันที'
+          : 'อ่านข้อความในการ์ดตรงกลาง แล้วกดปุ่มหมวดหมู่ที่ถูกต้องด้านล่าง',
+      });
+    } else if (mode === 'flip') {
+      const pairs = getLessonMatchingPairs(currentLesson);
+      setMatchingPairs(pairs);
+      setMatchedPairIds(matchingCompleted ? pairs.map((p) => p.id) : []);
       const deck: FlipCardItem[] = [];
       pairs.forEach((p) => {
         deck.push({ uid: `${p.id}_term`, pairId: p.id, side: 'term', text: p.term });
@@ -721,19 +770,24 @@ export default function App() {
       setFlippedCardUids([]);
       setFlipMismatchUids([]);
       setMatchingFeedback({
-        type: 'info',
+        type: matchingCompleted ? 'success' : 'info',
         text: matchingCompleted
           ? 'ผ่านเกมเปิดการ์ดแล้ว สามารถกดไปทำใบงานด้านล่างได้ทันที'
           : 'แตะเปิดการ์ดทีละ 2 ใบ เพื่อจับคู่คำศัพท์กับความหมายให้ครบทุกคู่',
       });
     } else {
+      const pairs = getLessonMatchingPairs(currentLesson);
+      setMatchingPairs(pairs);
+      setMatchedPairIds(matchingCompleted ? pairs.map((p) => p.id) : []);
       setMatchingLeftOrder(shuffleList(pairs));
       setMatchingRightOrder(shuffleList(pairs));
       setSelectedLeftId(null);
       setSelectedRightId(null);
       setMatchingFeedback({
-        type: 'info',
-        text: 'เลือกการ์ดหัวข้อทางฝั่งซ้าย 1 ใบ แล้วแตะจับคู่กับคำตอบที่ถูกต้องทางฝั่งขวา',
+        type: matchingCompleted ? 'success' : 'info',
+        text: matchingCompleted
+          ? 'ผ่านเกมจับคู่แล้ว สามารถกดไปทำใบงานด้านล่างได้ทันที'
+          : 'เลือกการ์ดหัวข้อทางฝั่งซ้าย 1 ใบ แล้วแตะจับคู่กับคำตอบที่ถูกต้องทางฝั่งขวา',
       });
     }
 
@@ -742,7 +796,30 @@ export default function App() {
 
   const shuffleMatchingBoard = () => {
     if (matchingCompleted || matchingLockedAnim || !currentLesson) return;
-    if (isFlipGameLesson(currentLesson)) {
+    const mode = getLessonGameMode(currentLesson);
+
+    if (mode === 'sequence') {
+      setSequenceBank(shuffleList(sequenceTargetSteps));
+      setSequencePlacedIds([]);
+      setSequenceWrongSlotIndices([]);
+      setMatchingFeedback({
+        type: 'info',
+        text: 'ล้างช่องและสลับการ์ดใหม่แล้ว เริ่มเรียงลำดับได้เลยครับ',
+      });
+      return;
+    }
+
+    if (mode === 'category') {
+      setCategoryQueue((prev) => shuffleList(prev));
+      setCategoryCardStatus('idle');
+      setMatchingFeedback({
+        type: 'info',
+        text: 'สลับลำดับการ์ดที่เหลือเรียบร้อยแล้ว ลุยต่อได้เลยครับ',
+      });
+      return;
+    }
+
+    if (mode === 'flip') {
       const deck: FlipCardItem[] = [];
       matchingPairs.forEach((p) => {
         deck.push({ uid: `${p.id}_term`, pairId: p.id, side: 'term', text: p.term });
@@ -759,6 +836,7 @@ export default function App() {
       });
       return;
     }
+
     setMatchingLeftOrder(shuffleList(matchingPairs));
     setMatchingRightOrder(shuffleList(matchingPairs));
     setSelectedLeftId(null);
@@ -885,6 +963,105 @@ export default function App() {
     }
   };
 
+  // Handlers สำหรับเกมที่ 3: เรียงลำดับขั้นตอน (Sequence)
+  const onPickSequenceBankCard = (stepId: string) => {
+    if (matchingCompleted || matchingLockedAnim || sequencePlacedIds.includes(stepId)) return;
+    playGameTone('flip');
+    setSequencePlacedIds((prev) => [...prev, stepId]);
+    setSequenceWrongSlotIndices([]);
+  };
+
+  const onRemoveSequenceSlot = (slotIdx: number) => {
+    if (matchingCompleted || matchingLockedAnim) return;
+    playGameTone('flip');
+    setSequencePlacedIds((prev) => prev.filter((_, i) => i !== slotIdx));
+    setSequenceWrongSlotIndices([]);
+  };
+
+  const checkSequenceAnswer = () => {
+    if (matchingCompleted || sequencePlacedIds.length < sequenceTargetSteps.length) return;
+    const wrongIndices: number[] = [];
+    sequenceTargetSteps.forEach((step, idx) => {
+      if (sequencePlacedIds[idx] !== step.id) {
+        wrongIndices.push(idx);
+      }
+    });
+
+    if (wrongIndices.length === 0) {
+      setSequenceWrongSlotIndices([]);
+      setMatchingCompleted(true);
+      playGameTone('win');
+      setMatchingFeedback({
+        type: 'success',
+        text: 'เก่งมาก! คุณเรียงลำดับถูกต้องครบทุกขั้นตอนแล้ว สามารถกดปุ่มด้านล่างเพื่อเข้าทำใบงานได้เลย',
+      });
+    } else {
+      const rightCount = sequenceTargetSteps.length - wrongIndices.length;
+      setMatchingMistakes((m) => m + 1);
+      setSequenceWrongSlotIndices(wrongIndices);
+      playGameTone('wrong');
+      setMatchingFeedback({
+        type: 'error',
+        text: `เรียงถูกแล้ว ${rightCount}/${sequenceTargetSteps.length} ตำแหน่ง — แตะที่ช่องสีแดงเพื่อนำออกแล้วสลับใหม่ได้เลยครับ`,
+      });
+    }
+  };
+
+  // Handler สำหรับเกมที่ 4: แยกหมวดหมู่ไว (Category Sort)
+  const onPickCategoryBucket = (catIdx: number) => {
+    if (matchingLockedAnim || matchingCompleted || categoryQueue.length === 0) return;
+    const currentCard = categoryQueue[0];
+
+    if (currentCard.categoryIndex === catIdx) {
+      setMatchingLockedAnim(true);
+      setCategoryCardStatus('correct');
+      const nextDone = categoryDoneCount + 1;
+      const nextStreak = categoryStreak + 1;
+      setCategoryDoneCount(nextDone);
+      setCategoryStreak(nextStreak);
+
+      if (categoryQueue.length === 1) {
+        playGameTone('win');
+        window.setTimeout(() => {
+          setCategoryQueue([]);
+          setMatchingCompleted(true);
+          setCategoryCardStatus('idle');
+          setMatchingLockedAnim(false);
+          setMatchingFeedback({
+            type: 'success',
+            text: 'ยอดเยี่ยม! คุณแยกหมวดหมู่ครบทุกข้อแล้ว สามารถกดปุ่มด้านล่างเพื่อเข้าทำใบงานได้เลย',
+          });
+        }, 360);
+      } else {
+        playGameTone('match');
+        window.setTimeout(() => {
+          setCategoryQueue((prev) => prev.slice(1));
+          setCategoryCardStatus('idle');
+          setMatchingLockedAnim(false);
+          setMatchingFeedback({
+            type: 'success',
+            text: `ถูกต้อง! แยกแล้ว ${nextDone}/${categoryTotalCount} ข้อ${nextStreak >= 2 ? ` (ต่อเนื่อง ${nextStreak} ข้อติด!)` : ''}`,
+          });
+        }, 340);
+      }
+    } else {
+      setMatchingLockedAnim(true);
+      setCategoryCardStatus('wrong');
+      setMatchingMistakes((m) => m + 1);
+      setCategoryStreak(0);
+      playGameTone('wrong');
+      setMatchingFeedback({
+        type: 'error',
+        text: `ยังไม่ตรงกับหมวด "${categoryNames[catIdx] || ''}" การ์ดใบนี้จะวนไปให้แก้ตัวท้ายรอบครับ`,
+      });
+      window.setTimeout(() => {
+        setCategoryQueue((prev) => (prev.length > 1 ? [...prev.slice(1), prev[0]] : prev));
+        setCategoryCardStatus('idle');
+        setMatchingLockedAnim(false);
+      }, 640);
+    }
+  };
+
   const currentStudentLessonRecord = useMemo(() => {
     if (!currentStudent || !currentLesson) return null;
     const normId = normalizeStdId(currentStudent.id);
@@ -900,7 +1077,7 @@ export default function App() {
   const goToAssignmentStep = () => {
     if (!currentLesson || !currentStudent) return;
     if (!matchingCompleted) {
-      showNotice('กรุณาเล่นเกมจับคู่ความรู้ให้ครบทุกคู่ก่อนทำใบงานครับ');
+      showNotice('กรุณาเล่นเกมทบทวนความรู้ให้ผ่านก่อนทำใบงานครับ');
       goToMatchingGameStep();
       return;
     }
@@ -1621,7 +1798,8 @@ export default function App() {
     setBatchGradingBusy(false);
     showNotice(`บันทึกคะแนนจาก AI ทั้งหมด ${toSync.length} รายการลงฐานข้อมูลเรียบร้อยแล้ว!`, 'บันทึกสำเร็จ');
   };
-const runAiGradeForSelectedRows = async () => {
+
+  const runAiGradeForSelectedRows = async () => {
     const chosenRecords = filteredTeacherRecords.filter((r) =>
       selectedTrashKeys.includes(getRecordTrashKey(r))
     );
@@ -1725,6 +1903,7 @@ const runAiGradeForSelectedRows = async () => {
       'บันทึกสำเร็จ'
     );
   };
+
   const uniqueStudentsList = useMemo(() => {
     const map: Record<string, { stdId: string; stdName: string }> = {};
     records.forEach((r) => {
@@ -2274,7 +2453,7 @@ const runAiGradeForSelectedRows = async () => {
                       <h1 className="gemini-hero-title">ห้องเรียนออนไลน์ ศูนย์การเรียนชุมชน</h1>
                       <p className="gemini-hero-desc">
                         ระบบการเรียนรู้ครบวงจร เช็คชื่อเข้าเรียนอัตโนมัติ ศึกษาเนื้อหาและอินโฟกราฟิก
-                        เล่นเกมจับคู่ทบทวนความรู้ ทำใบงาน และทำแบบทดสอบออนไลน์พร้อมตรวจผลคะแนนได้ทันที
+                        เล่นเกมทบทวนความรู้ ทำใบงาน และทำแบบทดสอบออนไลน์พร้อมตรวจผลคะแนนได้ทันที
                       </p>
                     </div>
                   </div>
@@ -2310,7 +2489,9 @@ const runAiGradeForSelectedRows = async () => {
                     )}
                   </div>
                 </section>
-<TopLeaderboardSlider courses={courses} records={validRecords} />
+
+                <TopLeaderboardSlider courses={courses} records={validRecords} />
+
                 <section className="news-board-card">
                   <div className="news-board-header">
                     <i className="fa-solid fa-bullhorn" style={{ color: '#B95D78', fontSize: '1.1rem' }}></i>
@@ -2574,7 +2755,7 @@ const runAiGradeForSelectedRows = async () => {
                     <div className="step-circle">1</div>อ่านเนื้อหา
                   </div>
                   <div className="step-item">
-                    <div className="step-circle">2</div>เกมจับคู่
+                    <div className="step-circle">2</div>เกมทบทวน
                   </div>
                   <div className="step-item">
                     <div className="step-circle">3</div>ทำใบงาน
@@ -2679,7 +2860,7 @@ const runAiGradeForSelectedRows = async () => {
                             </>
                           ) : (
                             <>
-                              จบการอ่าน: ไปเล่นเกมจับคู่ความรู้ <i className="fa-solid fa-arrow-right"></i>
+                              จบการอ่าน: ไปเล่นเกมทบทวนความรู้ <i className="fa-solid fa-arrow-right"></i>
                             </>
                           )}
                         </button>
@@ -2700,7 +2881,7 @@ const runAiGradeForSelectedRows = async () => {
                     อ่านเนื้อหา
                   </div>
                   <div className="step-item active">
-                    <div className="step-circle">2</div>เกมจับคู่
+                    <div className="step-circle">2</div>เกมทบทวน
                   </div>
                   <div className="step-item">
                     <div className="step-circle">3</div>ทำใบงาน
@@ -2711,10 +2892,31 @@ const runAiGradeForSelectedRows = async () => {
                 </div>
 
                 {(() => {
-                  const flipMode = isFlipGameLesson(currentLesson);
-                  const total = matchingPairs.length;
-                  const done = matchedPairIds.length;
+                  const gameMode: LessonGameMode = getLessonGameMode(currentLesson);
+                  const total =
+                    gameMode === 'sequence'
+                      ? sequenceTargetSteps.length
+                      : gameMode === 'category'
+                        ? categoryTotalCount
+                        : matchingPairs.length;
+                  const done =
+                    gameMode === 'sequence'
+                      ? matchingCompleted
+                        ? sequenceTargetSteps.length
+                        : sequencePlacedIds.length
+                      : gameMode === 'category'
+                        ? categoryDoneCount
+                        : matchedPairIds.length;
                   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+                  const gameHeading =
+                    gameMode === 'sequence'
+                      ? 'เกมเรียงลำดับขั้นตอน / เหตุการณ์ประจำบทเรียน'
+                      : gameMode === 'category'
+                        ? 'เกมแยกหมวดหมู่ความรู้ (ตัดสินใจไว)'
+                        : gameMode === 'flip'
+                          ? 'เกมเปิดการ์ดจับคู่ความจำประจำบทเรียน'
+                          : 'เกมจับคู่ทบทวนความรู้ประจำบทเรียน';
 
                   return (
                     <div className="card">
@@ -2723,22 +2925,24 @@ const runAiGradeForSelectedRows = async () => {
                           <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--pastel-pink)', marginBottom: '2px' }}>
                             <i className="fa-solid fa-gamepad"></i> ภารกิจบังคับก่อนทำใบงาน (ไม่สามารถกดข้ามได้)
                           </p>
-                          <h2 style={{ fontSize: '1.18rem', color: 'var(--text-dark)' }}>
-                            {flipMode ? 'เกมเปิดการ์ดจับคู่ความจำประจำบทเรียน' : 'เกมจับคู่ทบทวนความรู้ประจำบทเรียน'}
-                          </h2>
+                          <h2 style={{ fontSize: '1.18rem', color: 'var(--text-dark)' }}>{gameHeading}</h2>
                           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                             {currentLesson.code} • {currentLesson.title} ({currentLesson.session})
                           </p>
                         </div>
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                           <span className="matching-stats-box">
-                            {flipMode
-                              ? `เจอแล้ว ${done}/${total} คู่ · พลาด ${matchingMistakes} ครั้ง`
-                              : `จับคู่แล้ว ${done}/${total} · ผิด ${matchingMistakes} ครั้ง`}
+                            {gameMode === 'sequence'
+                              ? `วางแล้ว ${done}/${total} ขั้น · ตรวจพลาด ${matchingMistakes} ครั้ง`
+                              : gameMode === 'category'
+                                ? `แยกแล้ว ${done}/${total} ข้อ${categoryStreak >= 2 ? ` · 🔥 ${categoryStreak} ติด` : ''} · พลาด ${matchingMistakes}`
+                                : gameMode === 'flip'
+                                  ? `เจอแล้ว ${done}/${total} คู่ · พลาด ${matchingMistakes} ครั้ง`
+                                  : `จับคู่แล้ว ${done}/${total} · ผิด ${matchingMistakes} ครั้ง`}
                           </span>
                           {!matchingCompleted && (
                             <button type="button" className="btn btn-sm btn-outline" onClick={shuffleMatchingBoard}>
-                              <i className="fa-solid fa-shuffle"></i> สลับการ์ด
+                              <i className="fa-solid fa-shuffle"></i> {gameMode === 'sequence' ? 'ล้าง/สลับใหม่' : 'สลับการ์ด'}
                             </button>
                           )}
                           <button
@@ -2754,12 +2958,12 @@ const runAiGradeForSelectedRows = async () => {
 
                       <div className="matching-progress-wrap">
                         <div className="matching-progress-header">
-                          <span>ความคืบหน้าในการจับคู่</span>
+                          <span>ความคืบหน้าภารกิจ</span>
                           <strong style={{ color: 'var(--pastel-purple)' }}>{pct}%</strong>
                         </div>
                         <div className="matching-progress-bar">
                           <div
-                            className={`matching-progress-fill ${done === total && total > 0 ? 'done' : ''}`}
+                            className={`matching-progress-fill ${matchingCompleted ? 'done' : ''}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -2784,7 +2988,8 @@ const runAiGradeForSelectedRows = async () => {
                         <span>{matchingFeedback.text}</span>
                       </div>
 
-                      {!flipMode ? (
+                      {/* โหมด 1: จับคู่ซ้าย-ขวา */}
+                      {gameMode === 'matching' && (
                         <div className="matching-board">
                           <div className="matching-col">
                             <div className="matching-col-title">
@@ -2854,7 +3059,10 @@ const runAiGradeForSelectedRows = async () => {
                             </div>
                           </div>
                         </div>
-                      ) : (
+                      )}
+
+                      {/* โหมด 2: เปิดการ์ดความจำ */}
+                      {gameMode === 'flip' && (
                         <div className="flip-card-grid">
                           {flipDeck.map((card, idx) => {
                             const isMatched = matchedPairIds.includes(card.pairId);
@@ -2900,19 +3108,172 @@ const runAiGradeForSelectedRows = async () => {
                         </div>
                       )}
 
+                      {/* โหมด 3 (เกมใหม่): เรียงลำดับขั้นตอน / เหตุการณ์ */}
+                      {gameMode === 'sequence' && (
+                        <div className="sequence-board">
+                          <div className="sequence-section">
+                            <div className="sequence-section-head">
+                              <span>
+                                <i className="fa-solid fa-list-ol" style={{ color: 'var(--pastel-purple)' }}></i> ลำดับคำตอบของคุณ (แตะช่องที่วางแล้วเพื่อนำออก)
+                              </span>
+                            </div>
+                            <div className="sequence-slots-list">
+                              {sequenceTargetSteps.map((_, slotIdx) => {
+                                const placedId = sequencePlacedIds[slotIdx];
+                                const placedStep = sequenceTargetSteps.find((s) => s.id === placedId);
+                                const isWrongSlot = sequenceWrongSlotIndices.includes(slotIdx);
+                                const isRightDone = matchingCompleted;
+
+                                return (
+                                  <button
+                                    key={slotIdx}
+                                    type="button"
+                                    disabled={!placedStep || matchingCompleted}
+                                    className={`sequence-slot-btn ${
+                                      !placedStep
+                                        ? 'empty'
+                                        : isRightDone
+                                          ? 'correct'
+                                          : isWrongSlot
+                                            ? 'wrong animate-shake'
+                                            : 'filled'
+                                    }`}
+                                    onClick={() => placedStep && onRemoveSequenceSlot(slotIdx)}
+                                  >
+                                    <span className="sequence-num-pill font-mono-num">{slotIdx + 1}</span>
+                                    <span className="sequence-slot-text">
+                                      {placedStep ? placedStep.text : `แตะเลือกขั้นตอนที่ ${slotIdx + 1} จากด้านล่าง...`}
+                                    </span>
+                                    {placedStep && !matchingCompleted && (
+                                      <span className="sequence-remove-hint">
+                                        <i className="fa-solid fa-rotate-left"></i>
+                                      </span>
+                                    )}
+                                    {isRightDone && <i className="fa-solid fa-circle-check" style={{ color: '#059669' }}></i>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {!matchingCompleted && (
+                            <div className="sequence-section">
+                              <div className="sequence-section-head">
+                                <span>
+                                  <i className="fa-solid fa-hand-pointer" style={{ color: 'var(--pastel-pink)' }}></i> การ์ดขั้นตอนที่ยังไม่ได้วาง (แตะเพื่อใส่ตามลำดับ)
+                                </span>
+                              </div>
+                              <div className="sequence-bank-grid">
+                                {sequenceBank.map((step) => {
+                                  const used = sequencePlacedIds.includes(step.id);
+                                  return (
+                                    <button
+                                      key={step.id}
+                                      type="button"
+                                      disabled={used}
+                                      className={`sequence-bank-card ${used ? 'used' : ''}`}
+                                      onClick={() => onPickSequenceBankCard(step.id)}
+                                    >
+                                      <span>{step.text}</span>
+                                      {!used && <i className="fa-solid fa-plus" style={{ color: 'var(--pastel-purple)', flexShrink: 0 }}></i>}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{
+                                  marginTop: '12px',
+                                  width: '100%',
+                                  background:
+                                    sequencePlacedIds.length === sequenceTargetSteps.length
+                                      ? 'var(--success)'
+                                      : undefined,
+                                }}
+                                disabled={sequencePlacedIds.length < sequenceTargetSteps.length}
+                                onClick={checkSequenceAnswer}
+                              >
+                                <i className="fa-solid fa-check-double"></i>{' '}
+                                {sequencePlacedIds.length === sequenceTargetSteps.length
+                                  ? 'ตรวจลำดับที่เรียงไว้!'
+                                  : `วางการ์ดให้ครบทั้ง ${sequenceTargetSteps.length} ช่องก่อนตรวจ (${sequencePlacedIds.length}/${sequenceTargetSteps.length})`}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* โหมด 4 (เกมใหม่): แยกหมวดหมู่ไว / ใช่หรือหลอก */}
+                      {gameMode === 'category' && (
+                        <div className="category-arena">
+                          {!matchingCompleted && categoryQueue.length > 0 ? (
+                            <>
+                              <div
+                                className={`category-card-prompt ${
+                                  categoryCardStatus === 'correct'
+                                    ? 'is-correct'
+                                    : categoryCardStatus === 'wrong'
+                                      ? 'is-wrong animate-shake'
+                                      : ''
+                                }`}
+                              >
+                                <div className="category-card-badge">
+                                  <span>
+                                    การ์ดที่ {Math.min(categoryDoneCount + 1, categoryTotalCount)} / {categoryTotalCount}
+                                  </span>
+                                  {categoryStreak >= 2 && (
+                                    <span className="category-streak-pill">🔥 {categoryStreak} ข้อติด!</span>
+                                  )}
+                                </div>
+                                <p className="category-card-text">{categoryQueue[0].text}</p>
+                                <span className="category-card-sub">
+                                  <i className="fa-solid fa-hand-pointer"></i> แตะเลือกหมวดหมู่ที่ถูกต้องด้านล่าง
+                                </span>
+                              </div>
+
+                              <div
+                                className={`category-buckets-grid ${
+                                  categoryNames.length === 3 ? 'cols-3' : categoryNames.length === 4 ? 'cols-4' : 'cols-2'
+                                }`}
+                              >
+                                {categoryNames.map((catName, catIdx) => (
+                                  <button
+                                    key={catIdx}
+                                    type="button"
+                                    disabled={matchingLockedAnim}
+                                    className={`category-bucket-btn cat-theme-${catIdx % 4}`}
+                                    onClick={() => onPickCategoryBucket(catIdx)}
+                                  >
+                                    <span className="category-bucket-label">{catName}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="category-done-banner">
+                              <i className="fa-solid fa-trophy" style={{ fontSize: '2rem', color: '#D97706' }}></i>
+                              <h3 style={{ fontSize: '1.05rem', color: '#065F46', marginTop: '6px' }}>
+                                แยกหมวดหมู่ครบทั้ง {categoryTotalCount} ข้อเรียบร้อยแล้ว!
+                              </h3>
+                              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                พลาดทั้งหมด {matchingMistakes} ครั้ง — พร้อมเข้าทำใบงานประจำครั้งแล้วครับ
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <button type="button" className="btn" disabled={!matchingCompleted} onClick={goToAssignmentStep}>
                         {matchingCompleted ? (
                           <>
-                            <i className="fa-solid fa-circle-check"></i>{' '}
-                            {flipMode ? 'ผ่านเกมเปิดการ์ดแล้ว' : 'ผ่านเกมจับคู่แล้ว'} • ไปทำใบงานประจำครั้ง{' '}
+                            <i className="fa-solid fa-circle-check"></i> ผ่านภารกิจทบทวนแล้ว • ไปทำใบงานประจำครั้ง{' '}
                             <i className="fa-solid fa-arrow-right"></i>
                           </>
                         ) : (
                           <>
-                            <i className="fa-solid fa-lock"></i>{' '}
-                            {flipMode
-                              ? `เปิดการ์ดจับคู่ให้ครบทุกคู่ก่อนทำใบงาน (${done}/${total} คู่)`
-                              : `จับคู่ให้ครบทุกคู่ก่อนทำใบงาน (${done}/${total} คู่)`}
+                            <i className="fa-solid fa-lock"></i> เล่นเกมทบทวนให้ผ่านก่อนทำใบงาน ({done}/{total})
                           </>
                         )}
                       </button>
@@ -2935,7 +3296,7 @@ const runAiGradeForSelectedRows = async () => {
                     <div className="step-circle">
                       <i className="fa-solid fa-check"></i>
                     </div>
-                    เกมจับคู่
+                    เกมทบทวน
                   </div>
                   <div className="step-item active">
                     <div className="step-circle">3</div>ทำใบงาน
@@ -3169,7 +3530,7 @@ const runAiGradeForSelectedRows = async () => {
                     <div className="step-circle">
                       <i className="fa-solid fa-check"></i>
                     </div>
-                    เกมจับคู่
+                    เกมทบทวน
                   </div>
                   <div className="step-item completed">
                     <div className="step-circle">
@@ -3417,7 +3778,7 @@ const runAiGradeForSelectedRows = async () => {
                     </h4>
                     <div className="std-id-warning-box" style={{ marginBottom: '12px' }}>
                       <i className="fa-solid fa-circle-info" style={{ color: 'var(--warning)' }}></i>{' '}
-                      <strong>หมายเหตุ:</strong> คะแนนด้านล่างเป็นเพียงคะแนนเก็บทั้งเทอม 40 คะแนน ไม่รวมคะแนนเข้าเรียน 10 คะแนน สอบกลางภาค 10 และสอบปลายภาค 40
+                      <strong>หมายเหตุ:</strong> คะแนนด้านล่างเป็นคะแนนเก็บใบงานและแบบทดสอบ (เต็ม 40 คะแนน) ยังไม่รวมคะแนนเข้าเรียน 10 คะแนน สอบกลางภาค 10 คะแนน และสอบปลายภาค 40 คะแนน
                     </div>
                     <p className="mobile-scroll-hint">
                       <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
@@ -3467,6 +3828,47 @@ const runAiGradeForSelectedRows = async () => {
                           )}
                         </tbody>
                       </table>
+                    </div>
+
+                    {/* กล่องสรุปเกณฑ์คะแนน 100 คะแนน และวิธีคิดคะแนนเก็บ 40 คะแนน (ภาคเรียนที่ 2/2569) */}
+                    <div className="score-formula-card">
+                      <div className="score-formula-header">
+                        <span>
+                          <i className="fa-solid fa-calculator" style={{ color: 'var(--pastel-purple)' }}></i> โครงสร้างคะแนน 100 คะแนน (ภาคเรียนที่ 2/2569)
+                        </span>
+                        <span className="badge badge-pass">รวมเต็ม 100 คะแนน</span>
+                      </div>
+
+                      <div className="score-breakdown-grid">
+                        <div className="score-pill-box pink">
+                          <span>สอบปลายภาค</span>
+                          <strong className="font-mono-num">40 คะแนน</strong>
+                        </div>
+                        <div className="score-pill-box teal">
+                          <span>สอบกลางภาค</span>
+                          <strong className="font-mono-num">10 คะแนน</strong>
+                        </div>
+                        <div className="score-pill-box purple">
+                          <span>เข้าเรียน</span>
+                          <strong className="font-mono-num">10 คะแนน</strong>
+                        </div>
+                        <div className="score-pill-box orange">
+                          <span>ใบงานและแบบทดสอบ</span>
+                          <strong className="font-mono-num">40 คะแนน</strong>
+                        </div>
+                      </div>
+
+                      <div className="score-formula-explain">
+                        <div>
+                          <strong>วิธีคิดคะแนนเก็บ 40 คะแนน:</strong>{' '}
+                          <span className="font-mono-num" style={{ color: 'var(--pastel-purple-dark)', fontWeight: 600 }}>
+                            (คะแนนที่ได้จริง ÷ คะแนนดิบทั้งหมด) × 40
+                          </span>
+                        </div>
+                        <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
+                          • ส่งใบงานในคาบเรียน: 7–10 คะแนน | ส่งย้อนหลัง: 5–7 คะแนน (หากตอบไม่ถูกต้องคิดคะแนนตามจริง) | การขาดเรียนไม่นับเป็นการเข้าเรียน
+                        </small>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -3547,7 +3949,7 @@ const runAiGradeForSelectedRows = async () => {
                         <i className="fa-solid fa-clipboard-list"></i> งานรอตรวจ / ให้ AI ช่วยตรวจ ({ungradedCount})
                       </button>
                       <button type="button" className="btn btn-sm" onClick={() => setCmsModalOpen(true)}>
-                        <i className="fa-solid fa-sliders"></i> จัดการบทเรียน / คีย์เวิร์ด AI
+                        <i className="fa-solid fa-sliders"></i> จัดการบทเรียน / เกม / คีย์เวิร์ด AI
                       </button>
                       <button
                         type="button"
@@ -3614,7 +4016,7 @@ const runAiGradeForSelectedRows = async () => {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหาได้จากหน้านี้ทั้งหมด
+                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
                   </p>
 
                   <div className="teacher-metrics-grid">
@@ -3785,7 +4187,7 @@ const runAiGradeForSelectedRows = async () => {
                         </button>
                       </div>
                     )}
-                     </div>
+                  </div>
 
                   <p className="mobile-scroll-hint">
                     <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
@@ -3950,7 +4352,7 @@ const runAiGradeForSelectedRows = async () => {
                   </div>
                 </div>
               </div>
-          )}
+            )}
           </div>
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
@@ -4309,7 +4711,8 @@ const runAiGradeForSelectedRows = async () => {
               </div>
             </div>
           )}
-{/* MODAL: AI RE-GRADE SELECTED ROWS */}
+
+          {/* MODAL: AI RE-GRADE SELECTED ROWS */}
           {selectedAiModalOpen && (
             <div className="modal active">
               <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
@@ -4520,6 +4923,7 @@ const runAiGradeForSelectedRows = async () => {
               </div>
             </div>
           )}
+
           {/* MODAL: TERM ATTENDANCE (LOCKED) */}
           {attModalOpen && (
             <div className="modal active">
