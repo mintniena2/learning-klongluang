@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InClassModal } from './components/InClassModal';
+import { RosterReportModal } from './components/RosterReportModal';
 import { TeacherCmsModal } from './components/TeacherCmsModal';
 import { TrashModal } from './components/TrashModal';
 import { TopLeaderboardSlider } from './components/TopLeaderboardSlider';
@@ -19,6 +20,7 @@ import type {
   LessonGameMode,
   MaintenanceState,
   MatchingPair,
+  RosterStudentEntry,
   SequenceStep,
   StudentRecord,
   TermAttendanceEntry,
@@ -42,6 +44,7 @@ import {
   loadCachedTrash,
   loadCmsSettings,
   loadLessonOverrides,
+  loadRosterLocal,
   normalizeStdId,
   resolveFallbackImageUrl,
   sanitizeStudentIdInput,
@@ -51,6 +54,8 @@ import {
   saveLessonOverridesLocal,
   saveLessonOverrideToCloud,
   saveMaintenanceStateLocal,
+  saveRosterLocal,
+  saveRosterToCloud,
   saveTermAttendanceToStore,
   syncToCloud,
   syncTrashStateToCloud,
@@ -290,6 +295,7 @@ export default function App() {
 
   const [records, setRecords] = useState<StudentRecord[]>(() => loadCachedRecords());
   const [trashItems, setTrashItems] = useState<TrashedRecord[]>(() => loadCachedTrash());
+  const [roster, setRoster] = useState<RosterStudentEntry[]>(() => loadRosterLocal());
   const [hasV2SheetTrash, setHasV2SheetTrash] = useState(false);
   const [cmsSettings, setCmsSettings] = useState<CmsSettings>(() => loadCmsSettings());
   const [lessonOverrides, setLessonOverrides] = useState<Record<string, LessonOverrideEntry>>(() =>
@@ -434,6 +440,7 @@ export default function App() {
   const [inClassInitStdId, setInClassInitStdId] = useState('');
   const [inClassInitStdName, setInClassInitStdName] = useState('');
 
+  const [rosterModalOpen, setRosterModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [cmsModalOpen, setCmsModalOpen] = useState(false);
 
@@ -449,6 +456,7 @@ export default function App() {
       if (res) {
         setRecords(res.records);
         setTrashItems(res.trash);
+        setRoster(res.roster);
         setCmsSettings(res.cmsSettings);
         setLessonOverrides(res.lessonOverrides);
         setMaintenance(res.maintenance);
@@ -2046,6 +2054,12 @@ export default function App() {
       onProgress?.(i + 1, newOrUpdated.length);
       await syncToCloud(newOrUpdated[i]);
     }
+  };
+
+  const handleSaveRoster = async (nextRoster: RosterStudentEntry[]) => {
+    setRoster(nextRoster);
+    saveRosterLocal(nextRoster);
+    await saveRosterToCloud(nextRoster);
   };
 
   const setCloudMaintenance = async (enabled: boolean, customMessage?: string) => {
@@ -3943,6 +3957,14 @@ export default function App() {
                       <button
                         type="button"
                         className="btn btn-sm"
+                        style={{ background: '#0F172A', color: '#38BDF8' }}
+                        onClick={() => setRosterModalOpen(true)}
+                      >
+                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / รีพอร์ทหมดสิทธิ์สอบ ({roster.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
                         style={{ background: 'var(--warning)', color: 'white' }}
                         onClick={() => setUngradedOpen(true)}
                       >
@@ -4016,7 +4038,7 @@ export default function App() {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    เช็คชื่อ ตรวจใบงานด้วย AI + คีย์เวิร์ด นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
+                    นำเข้ารายชื่อประจำเทอม ทำรีพอร์ทงานค้าง/หมดสิทธิ์สอบ เช็คชื่อ ตรวจใบงานด้วย AI นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
                   </p>
 
                   <div className="teacher-metrics-grid">
@@ -4356,6 +4378,17 @@ export default function App() {
           </div>
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
+
+          {/* MODAL: ROSTER & MISSING WORK / EXAM ELIGIBILITY REPORT */}
+          <RosterReportModal
+            isOpen={rosterModalOpen}
+            onClose={() => setRosterModalOpen(false)}
+            courses={courses}
+            records={validRecords}
+            roster={roster}
+            onSaveRoster={handleSaveRoster}
+            onAlert={showNotice}
+          />
 
           {/* MODAL: GRADING + AI (LOCKED) */}
           {gradingRecord && (
