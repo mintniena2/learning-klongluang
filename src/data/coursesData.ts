@@ -1,4 +1,13 @@
-import type { CoursesByLevel, Lesson, LessonPage, MatchingPair, QuizQuestion } from '../types/classroom';
+import type {
+  CategoryGameConfig,
+  CoursesByLevel,
+  Lesson,
+  LessonGameMode,
+  LessonPage,
+  MatchingPair,
+  QuizQuestion,
+  SequenceStep,
+} from '../types/classroom';
 
 // ฟังก์ชันช่วยเขียนหน้าเนื้อหา: p('ชื่อตอน', 'เนื้อหา', 'ลิงก์รูป')
 export function p(pageTitle: string, pageContent: string, imgUrl?: string): LessonPage {
@@ -1057,7 +1066,91 @@ export const CURATED_MATCHING_PAIRS: Record<string, MatchingPair[]> = {
   ],
 };
 
+// =========================================================================
+// เกมใหม่ 1: ชุดข้อมูลเกมเรียงลำดับขั้นตอน / ลำดับเหตุการณ์ (Sequence)
+// =========================================================================
+export const CURATED_SEQUENCE_GAMES: Record<string, SequenceStep[]> = {
+  mt1_s1: [
+    { id: 'seq1', text: '1. เลือกสินค้าที่มีคุณภาพตรงความต้องการลูกค้า' },
+    { id: 'seq2', text: '2. ศึกษากลุ่มเป้าหมาย (อายุ ความสนใจ กำลังซื้อ)' },
+    { id: 'seq3', text: '3. คำนวณต้นทุนและกำหนดราคาขายอย่างเหมาะสม' },
+    { id: 'seq4', text: '4. สร้างร้านค้าออนไลน์และถ่ายภาพสินค้าจริงชัดเจน' },
+    { id: 'seq5', text: '5. ประชาสัมพันธ์ร้านค้า ตอบแชท และรับคำสั่งซื้อ' },
+  ],
+  mt1_s2: [
+    { id: 'seq1', text: 'กำหนดกลุ่มเป้าหมายและเลือกแพลตฟอร์มที่เหมาะสม (เช่น TikTok / Shopee)' },
+    { id: 'seq2', text: 'คำนวณต้นทุนทั้งหมด (ต้นทุนสินค้า + ค่าแพ็ค + ค่าส่ง + ค่าธรรมเนียม)' },
+    { id: 'seq3', text: 'บวกกำไรที่ต้องการ เพื่อตั้งราคาขายที่เหมาะสมและแข่งขันได้' },
+    { id: 'seq4', text: 'สร้างจุดเด่นสินค้าและทำสื่อโฆษณา (ภาพสวย คลิปสั้น ไลฟ์สด)' },
+    { id: 'seq5', text: 'ติดตามยอดขายและรับฟังความเห็นลูกค้าเพื่อปรับปรุงกลยุทธ์' },
+  ],
+  mp1_s2: [
+    { id: 'seq1', text: 'อารยธรรมเมโสโปเตเมีย (ลุ่มแม่น้ำไทกริส-ยูเฟรทีส, อักษรคูนิฟอร์ม)' },
+    { id: 'seq2', text: 'อารยธรรมอียิปต์โบราณ (ลุ่มแม่น้ำไนล์, ฟาโรห์และพีระมิด)' },
+    { id: 'seq3', text: 'อารยธรรมลุ่มแม่น้ำสินธุ (เมืองฮารัปปาและโมเฮนโจ-ดาโร)' },
+    { id: 'seq4', text: 'อารยธรรมกรีก (นครรัฐเอเธนส์และต้นแบบประชาธิปไตย)' },
+    { id: 'seq5', text: 'อารยธรรมโรมัน (กฎหมาย ถนน สะพาน และท่อส่งน้ำ)' },
+  ],
+  mp3_s2: [
+    { id: 'seq1', text: 'ประเมินความปลอดภัยของสถานที่เกิดเหตุก่อนเข้าช่วยเหลือ' },
+    { id: 'seq2', text: 'ปลุกเรียกผู้หมดสติและตรวจดูการหายใจ' },
+    { id: 'seq3', text: 'โทรแจ้งสายด่วนฉุกเฉิน 1669 และขอเครื่อง AED' },
+    { id: 'seq4', text: 'วางส้นมือกลางหน้าอก กดหน้าอก CPR 100-120 ครั้ง/นาที' },
+    { id: 'seq5', text: 'เปิดเครื่อง AED และปฏิบัติตามคำแนะนำของเครื่องจนรถพยาบาลมาถึง' },
+  ],
+};
+
+// =========================================================================
+// เกมใหม่ 2: ชุดข้อมูลเกมแยกหมวดหมู่ไว / ใช่หรือหลอก (Category Sort)
+// =========================================================================
+export const CURATED_CATEGORY_GAMES: Record<string, CategoryGameConfig> = {
+  mt1_s3: {
+    categories: ['✅ ควรทำ (สร้างความประทับใจ)', '🚫 ห้ามทำ (เสียลูกค้า/ผิดจรรยาบรรณ)'],
+    items: [
+      { id: 'c1', text: 'ตอบแชทลูกค้าอย่างสุภาพ รวดเร็ว และให้ข้อมูลตรงไปตรงมา', categoryIndex: 0 },
+      { id: 'c2', text: 'รับฟังข้อร้องเรียนโดยไม่โต้เถียง และกล่าวขอโทษเมื่อเกิดข้อผิดพลาด', categoryIndex: 0 },
+      { id: 'c3', text: 'แจ้งเลขติดตามพัสดุและให้คำแนะนำวิธีใช้สินค้าหลังการขาย', categoryIndex: 0 },
+      { id: 'c4', text: 'มอบส่วนลดพิเศษหรือโปรโมชั่นเพื่อดูแลลูกค้าประจำ', categoryIndex: 0 },
+      { id: 'c5', text: 'เปิดเผยชื่อ ที่อยู่ และเบอร์โทรลูกค้าลงโซเชียลโดยไม่ได้รับอนุญาต', categoryIndex: 1 },
+      { id: 'c6', text: 'ลบข้อความลูกค้าที่แจ้งว่าสินค้าชำรุดแล้วบล็อกช่องทางติดต่อ', categoryIndex: 1 },
+      { id: 'c7', text: 'บอกรหัสผ่านและรหัส OTP ของร้านค้าให้บุคคลแปลกหน้าทางโทรศัพท์', categoryIndex: 1 },
+    ],
+  },
+  mp1_s1: {
+    categories: ['ภาคเหนือ', 'ภาคกลาง', 'ภาคตะวันออกเฉียงเหนือ', 'ภาคใต้'],
+    items: [
+      { id: 'c1', text: 'ภูมิประเทศเป็นภูเขาสูงสลับซับซ้อนและหุบเขา', categoryIndex: 0 },
+      { id: 'c2', text: 'ที่ราบลุ่มแม่น้ำเจ้าพระยา ดินอุดมสมบูรณ์เหมาะแก่การทำนา', categoryIndex: 1 },
+      { id: 'c3', text: 'ลักษณะเด่นคือ "ที่ราบสูงโคราช" และแม่น้ำมูล-แม่น้ำชี', categoryIndex: 2 },
+      { id: 'c4', text: 'เป็นคาบสมุทรที่มีชายฝั่งทะเลขนาบสองด้าน (อ่าวไทย-อันดามัน)', categoryIndex: 3 },
+      { id: 'c5', text: 'เด่นด้านการทำประมงทะเล สวนยางพารา และการท่องเที่ยวเกาะ', categoryIndex: 3 },
+      { id: 'c6', text: 'พื้นที่ราบกว้างขวางเป็นแหล่งปลูกข้าวสำคัญของประเทศ', categoryIndex: 1 },
+    ],
+  },
+  mp1_s3: {
+    categories: ['ทุนนิยม', 'สังคมนิยม', 'แบบผสม'],
+    items: [
+      { id: 'c1', text: 'เอกชนมีกรรมสิทธิ์ในทรัพย์สินและปัจจัยการผลิตอย่างเต็มที่', categoryIndex: 0 },
+      { id: 'c2', text: 'ใช้กลไกราคาและการแข่งขันเสรีเป็นตัวกำหนดการผลิต', categoryIndex: 0 },
+      { id: 'c3', text: 'รัฐเป็นเจ้าของกิจการสำคัญและวางแผนเศรษฐกิจจากส่วนกลาง', categoryIndex: 1 },
+      { id: 'c4', text: 'มุ่งเน้นสวัสดิการและลดความเหลื่อมล้ำโดยรัฐควบคุมเข้มงวด', categoryIndex: 1 },
+      { id: 'c5', text: 'ผสมผสานกลไกตลาดควบคู่กับการกำกับดูแลของภาครัฐ', categoryIndex: 2 },
+      { id: 'c6', text: 'ตัวอย่างประเทศคือ "ประเทศไทย" (เอกชนทำธุรกิจได้ รัฐจัดบริการสาธารณะ)', categoryIndex: 2 },
+    ],
+  },
+};
+
 export const DEFAULT_FLIP_GAME_LESSON_IDS = ['mp4_s1', 'mt1_s1'];
+export const DEFAULT_SEQUENCE_GAME_LESSON_IDS = ['mt1_s2', 'mp1_s2', 'mp3_s2'];
+export const DEFAULT_CATEGORY_GAME_LESSON_IDS = ['mt1_s3', 'mp1_s1', 'mp1_s3'];
+
+export function getLessonGameMode(lesson: Lesson): LessonGameMode {
+  if (lesson.gameMode) return lesson.gameMode;
+  if (DEFAULT_FLIP_GAME_LESSON_IDS.includes(lesson.id)) return 'flip';
+  if (DEFAULT_SEQUENCE_GAME_LESSON_IDS.includes(lesson.id)) return 'sequence';
+  if (DEFAULT_CATEGORY_GAME_LESSON_IDS.includes(lesson.id)) return 'category';
+  return 'matching';
+}
 
 export function getLessonMatchingPairs(lesson: Lesson): MatchingPair[] {
   if (lesson.customMatchingPairs && lesson.customMatchingPairs.length > 0) {
@@ -1073,10 +1166,75 @@ export function getLessonMatchingPairs(lesson: Lesson): MatchingPair[] {
   }));
 }
 
+export function getLessonSequenceSteps(lesson: Lesson): SequenceStep[] {
+  if (lesson.sequenceSteps && lesson.sequenceSteps.length > 0) {
+    return lesson.sequenceSteps;
+  }
+  if (CURATED_SEQUENCE_GAMES[lesson.id]) {
+    return CURATED_SEQUENCE_GAMES[lesson.id];
+  }
+  const fromPages = (lesson.pages || []).map((pg, idx) => ({
+    id: `seq_pg_${idx}`,
+    text: String(pg.title || `ขั้นตอนที่ ${idx + 1}`).trim(),
+  }));
+  if (fromPages.length >= 3) return fromPages;
+  return (lesson.questions || []).slice(0, 4).map((qItem, idx) => ({
+    id: `seq_q_${idx}`,
+    text: `ขั้นที่ ${idx + 1}: ${String((qItem.options && qItem.options[qItem.ans]) || qItem.q).replace(/^[กขคง]\.\s*/, '').trim()}`,
+  }));
+}
+
+export function getLessonCategoryGame(lesson: Lesson): CategoryGameConfig {
+  if (
+    lesson.categoryGame &&
+    Array.isArray(lesson.categoryGame.categories) &&
+    lesson.categoryGame.categories.length >= 2 &&
+    Array.isArray(lesson.categoryGame.items) &&
+    lesson.categoryGame.items.length > 0
+  ) {
+    return lesson.categoryGame;
+  }
+  if (CURATED_CATEGORY_GAMES[lesson.id]) {
+    return CURATED_CATEGORY_GAMES[lesson.id];
+  }
+
+  // สร้างอัตโนมัติจากข้อสอบของบทเรียน กรณีคุณครูสลับบทเรียนอื่นมาใช้เกมแยกหมวดหมู่
+  const autoItems: CategoryGameConfig['items'] = [];
+  (lesson.questions || []).slice(0, 3).forEach((qItem, idx) => {
+    const cleanQ = String(qItem.q || '').replace(/^ข้อที่\s*\d+\s*:\s*/, '').replace(/\?$/, '').trim();
+    const rightAns = String((qItem.options && qItem.options[qItem.ans]) || '').replace(/^[กขคง]\.\s*/, '').trim();
+    const wrongIdx = qItem.options.findIndex((_, oIdx) => oIdx !== qItem.ans);
+    const wrongAns = wrongIdx >= 0 ? String(qItem.options[wrongIdx] || '').replace(/^[กขคง]\.\s*/, '').trim() : '';
+
+    if (rightAns) {
+      autoItems.push({
+        id: `auto_cat_t_${idx}`,
+        text: `${cleanQ} → ${rightAns}`,
+        categoryIndex: 0,
+      });
+    }
+    if (wrongAns) {
+      autoItems.push({
+        id: `auto_cat_f_${idx}`,
+        text: `${cleanQ} → ${wrongAns}`,
+        categoryIndex: 1,
+      });
+    }
+  });
+
+  return {
+    categories: ['✅ ถูกต้องตามเนื้อหาบทเรียน', '❌ ไม่ถูกต้อง / คลาดเคลื่อน'],
+    items: autoItems.length > 0
+      ? autoItems
+      : [
+          { id: 'def1', text: 'ศึกษาเนื้อหาบทเรียนและปฏิบัติตามหลักการอย่างถูกต้อง', categoryIndex: 0 },
+          { id: 'def2', text: 'ไม่อ่านเนื้อหาและไม่ปฏิบัติตามข้อแนะนำในบทเรียน', categoryIndex: 1 },
+        ],
+  };
+}
+
 export function isFlipGameLesson(lesson: Lesson): boolean {
-  if (lesson.gameMode === 'flip') return true;
-  if (lesson.gameMode === 'matching') return false;
-  return DEFAULT_FLIP_GAME_LESSON_IDS.includes(lesson.id);
+  return getLessonGameMode(lesson) === 'flip';
 }
 
 /**
@@ -1101,13 +1259,11 @@ export function parseLegacyCodeSnippet(rawInput: string): ParsedCodeImport {
   const trimmed = String(rawInput || '').trim();
   if (!trimmed) return result;
 
-  // Strip optional markdown code fences if teacher pasted from AI chat
   const cleaned = trimmed
     .replace(/^```(?:javascript|js|ts)?\s*/gim, '')
     .replace(/```\s*$/gim, '')
     .trim();
 
-  // Attempt 1: Full JS lesson object or array literal using p and q helpers
   try {
     const wrapped = cleaned.startsWith('{') || cleaned.startsWith('[')
       ? `return (${cleaned});`
@@ -1135,8 +1291,6 @@ export function parseLegacyCodeSnippet(rawInput: string): ParsedCodeImport {
     // Fall through to expression list parser
   }
 
-  // Attempt 2: List of p(...) and/or q(...) calls (separated by commas/newlines)
-  // Also extract assignmentTasks: [...] if present
   try {
     const tasksMatch = cleaned.match(/assignmentTasks\s*:\s*(\[[\s\S]*?\])/);
     if (tasksMatch) {
@@ -1150,7 +1304,6 @@ export function parseLegacyCodeSnippet(rawInput: string): ParsedCodeImport {
     // Ignore
   }
 
-  // Extract individual p(...) and q(...) calls safely by scanning balanced parentheses
   const calls: string[] = [];
   let i = 0;
   while (i < cleaned.length) {
