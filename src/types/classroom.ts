@@ -1,5 +1,7 @@
 export type CourseLevel = 'm-ton' | 'm-ปลาย';
 
+export type LessonGameMode = 'matching' | 'flip' | 'sequence' | 'category';
+
 export interface LessonPage {
   title: string;
   content: string;
@@ -16,6 +18,22 @@ export interface MatchingPair {
   id: string;
   term: string;
   match: string;
+}
+
+export interface SequenceStep {
+  id: string;
+  text: string;
+}
+
+export interface CategoryGameItem {
+  id: string;
+  text: string;
+  categoryIndex: number;
+}
+
+export interface CategoryGameConfig {
+  categories: string[];
+  items: CategoryGameItem[];
 }
 
 export interface AssignmentRubricItem {
@@ -56,8 +74,10 @@ export interface Lesson {
   assignmentRubrics?: AssignmentRubricItem[];
   dueDate?: string;
   questions: QuizQuestion[];
-  gameMode?: 'matching' | 'flip';
+  gameMode?: LessonGameMode;
   customMatchingPairs?: MatchingPair[];
+  sequenceSteps?: SequenceStep[];
+  categoryGame?: CategoryGameConfig;
   isCustom?: boolean;
 }
 
