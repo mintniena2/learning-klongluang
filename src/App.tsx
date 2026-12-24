@@ -48,6 +48,7 @@ import {
   loadRosterColumnsLocal,
   loadRosterLocal,
   normalizeStdId,
+  reconcileRosterLevels,
   resolveFallbackImageUrl,
   sanitizeStudentIdInput,
   saveCachedRecords,
@@ -2071,11 +2072,12 @@ export default function App() {
     nextRoster: RosterStudentEntry[],
     nextColumns: RosterColumnDef[]
   ) => {
-    setRoster(nextRoster);
+    const reconciled = reconcileRosterLevels(nextRoster, nextColumns);
+    setRoster(reconciled);
     setRosterColumns(nextColumns);
-    saveRosterLocal(nextRoster);
+    saveRosterLocal(reconciled);
     saveRosterColumnsLocal(nextColumns);
-    await saveRosterToCloud(nextRoster, nextColumns);
+    await saveRosterToCloud(reconciled, nextColumns);
   };
 
   const setCloudMaintenance = async (enabled: boolean, customMessage?: string) => {
@@ -3098,7 +3100,7 @@ export default function App() {
                               onPaste={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้วางข้อความ (Paste) ในใบงาน กรุณาอ่านและพิมพ์คำตอบด้วยตนเองครับ'); }}
                               onDrop={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้ลากวางข้อความลงในช่องคำตอบครับ'); }}
                               onCopy={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้คัดลอกข้อความในหน้าใบงานครับ'); }}
-                              onCut={(e) => e.preventDefault()}
+                              onCut={(e) => { e.preventDefault(); }}
                               onContextMenu={(e) => { e.preventDefault(); triggerPasteWarning('ปิดใช้งานเมนูคลิกขวาในช่องตอบใบงานเพื่อป้องกันการคัดลอกวางครับ'); }}
                               onKeyDown={(e) => {
                                 const isMod = e.ctrlKey || e.metaKey;
@@ -3362,7 +3364,7 @@ export default function App() {
                     <h2 style={{ color: 'var(--pastel-purple)', fontSize: '1.22rem' }}><i className="fa-solid fa-gauge"></i> แผงควบคุมระบบคลาวด์</h2>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       <button type="button" className="btn btn-sm" style={{ background: '#0F172A', color: '#38BDF8' }} onClick={() => setRosterModalOpen(true)}>
-                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / เชื่อมโยงใบงาน ({roster.length})
+                        <i className="fa-solid fa-chart-column"></i> รีพอร์ตสถิติงานค้าง / ตัด มส ({roster.length})
                       </button>
                       <button type="button" className="btn btn-sm" style={{ background: 'var(--warning)', color: 'white' }} onClick={() => setUngradedOpen(true)}>
                         <i className="fa-solid fa-clipboard-list"></i> งานรอตรวจ / ให้ AI ช่วยตรวจ ({ungradedCount})
@@ -3411,7 +3413,7 @@ export default function App() {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    นำเข้ารายชื่อประจำเทอม เชื่อมโยงใบงาน (พร้อมระบบสแกนชื่อกันเด็กกรอกรหัสผิด) ล็อคระดับชั้น ม.ต้น/ม.ปลาย อัตโนมัติ เช็คชื่อ ตรวจใบงานด้วย AI และจัดการเนื้อหาได้จากหน้านี้ทั้งหมด
+                    นำเข้ารายชื่อประจำเทอม รีพอร์ตสถิติงานค้าง/ตัด มส (พร้อมระบบสแกนชื่อกันเด็กกรอกรหัสผิด) ล็อคระดับชั้น ม.ต้น/ม.ปลาย อัตโนมัติ เช็คชื่อ ตรวจใบงานด้วย AI และจัดการเนื้อหาได้จากหน้านี้ทั้งหมด
                   </p>
                   <div className="teacher-metrics-grid">
                     <div className="teacher-metric-box">
