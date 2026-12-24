@@ -35,6 +35,7 @@ import {
   DEFAULT_CMS_SETTINGS,
   fetchAllFromCloud,
   FORCE_MAINTENANCE_MODE,
+  getLevelFromStudentId,
   getMaintenanceState,
   getRecordAssignmentScore,
   getRecordTrashKey,
@@ -51,6 +52,7 @@ import {
   reconcileRosterLevels,
   resolveFallbackImageUrl,
   sanitizeStudentIdInput,
+  sanitizeStudentNameInput,
   saveCachedRecords,
   saveCmsSettingsLocal,
   saveCmsSettingsToCloud,
@@ -64,6 +66,7 @@ import {
   syncToCloud,
   syncTrashStateToCloud,
   validateStudentId,
+  validateStudentName,
   type LessonOverrideEntry,
 } from './utils/cloudSync';
 import { findSelfDuplicateTaskPairs } from './utils/duplicateCheck';
@@ -327,6 +330,7 @@ export default function App() {
 
   const [lessonStdId, setLessonStdId] = useState('');
   const [lessonStdName, setLessonStdName] = useState('');
+  const [nameBlockedDigitHint, setNameBlockedDigitHint] = useState(false);
   const [lessonStartBusy, setLessonStartBusy] = useState(false);
   const [duplicateLessonNotice, setDuplicateLessonNotice] = useState<{
     record: StudentRecord;
@@ -460,6 +464,32 @@ export default function App() {
     },
     []
   );
+
+  // ตรวจสอบระดับชั้นจากรหัสหลักที่ 4 ทันที (2 = ม.ต้น, 3 = ม.ปลาย)
+  const lessonIdLevelCheck = useMemo(() => {
+    const clean = sanitizeStudentIdInput(lessonStdId);
+    if (clean.length < 4 || !clean.startsWith('6')) return null;
+    const fourthDigit = clean[3];
+    const inferredLevel = getLevelFromStudentId(clean);
+    if (!inferredLevel) {
+      return {
+        status: 'invalid_digit' as const,
+        fourthDigit,
+      };
+    }
+    if (inferredLevel !== currentLevel) {
+      return {
+        status: 'wrong_level' as const,
+        fourthDigit,
+        inferredLevel,
+      };
+    }
+    return {
+      status: 'ok' as const,
+      fourthDigit,
+      inferredLevel,
+    };
+  }, [lessonStdId, currentLevel]);
 
   const lessonRosterCheck = useMemo(() => {
     const clean = sanitizeStudentIdInput(lessonStdId);
@@ -676,11 +706,43 @@ export default function App() {
     }
     setCurrentLesson(lesson);
     setMatchingCompleted(false);
+    setNameBlockedDigitHint(false);
     navigate('view-lesson-login');
   };
 
   const checkCrossLevelBlocked = useCallback(
     (stdId: string, stdName: string, targetLevel: CourseLevel, rosterList: RosterStudentEntry[]): boolean => {
+      const clean = sanitizeStudentIdInput(stdId);
+      const triedLvlLabel =
+        targetLevel === 'm-ton'
+          ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
+          : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
+
+      // 1) ล็อคตามรหัสหลักที่ 4 ทันที (2 = ม.ต้น, 3 = ม.ปลาย)
+      if (clean.length >= 4 && clean.startsWith('6')) {
+        const fourthDigit = clean[3];
+        const idLevel = getLevelFromStudentId(clean);
+        if (!idLevel) {
+          showNotice(
+            `เข้าเรียนผิดระดับ หรือรหัสนักศึกษาไม่ถูกต้องครับ!\n\nรหัสหลักที่ 4 เป็นเลข "${fourthDigit}"${fourthDigit === '1' ? ' (ระดับประถมศึกษา)' : ''}\nระบบเปิดสอนเฉพาะหลักที่ 4 เป็นเลข 2 (ม.ต้น) หรือเลข 3 (ม.ปลาย) เท่านั้น`,
+            'เข้าเรียนผิดระดับ — รหัสหลักที่ 4 ไม่ถูกต้อง'
+          );
+          return true;
+        }
+        if (idLevel !== targetLevel) {
+          const idLvlLabel =
+            idLevel === 'm-ton'
+              ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
+              : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
+          showNotice(
+            `เข้าเรียนผิดระดับครับ!\n\nรหัสนักศึกษา ${clean} มีเลขหลักที่ 4 เป็นเลข "${fourthDigit}" ซึ่งเป็นรหัสของระดับ "${idLvlLabel}"\nไม่สามารถเข้าเรียนหรือส่งงานของ "${triedLvlLabel}" ได้\n\nกรุณากลับไปเลือกเข้าเรียนในระดับ "${idLvlLabel}" เท่านั้นครับ`,
+            'เข้าเรียนผิดระดับ!'
+          );
+          return true;
+        }
+      }
+
+      // 2) ล็อคตามรายชื่อเทอมที่ครูนำเข้าไว้
       const rosterMatch = findRosterLevelMatch(stdId, rosterList);
       if (!rosterMatch) return false;
       const latestTerm = rosterMatch.primary.term;
@@ -691,14 +753,10 @@ export default function App() {
         rosterMatch.primary.level === 'm-ton'
           ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
           : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
-      const triedLvlLabel =
-        targetLevel === 'm-ton'
-          ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
-          : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
 
       showNotice(
-        `ไม่อนุญาตให้เข้าเรียนข้ามระดับชั้นครับ!\n\nรหัสนักศึกษา ${stdId} (${rosterMatch.primary.stdName || stdName})\nมีรายชื่ออยู่ในระดับ "${actualLvlLabel}" (ภาคเรียน ${latestTerm})\nไม่สามารถเข้าเรียนหรือส่งงานของ "${triedLvlLabel}" ได้\n\nกรุณากลับไปเลือกเข้าเรียนในระดับ "${actualLvlLabel}" เท่านั้นครับ`,
-        'ล็อคระดับชั้น — ห้ามทำข้ามระดับ'
+        `เข้าเรียนผิดระดับครับ!\n\nรหัสนักศึกษา ${stdId} (${rosterMatch.primary.stdName || stdName})\nมีรายชื่ออยู่ในระดับ "${actualLvlLabel}" (ภาคเรียน ${latestTerm})\nไม่สามารถเข้าเรียนหรือส่งงานของ "${triedLvlLabel}" ได้\n\nกรุณากลับไปเลือกเข้าเรียนในระดับ "${actualLvlLabel}" เท่านั้นครับ`,
+        'เข้าเรียนผิดระดับ — ห้ามทำข้ามระดับ'
       );
       return true;
     },
@@ -712,13 +770,18 @@ export default function App() {
       showNotice(idCheck.error, 'รหัสนักศึกษาไม่ถูกต้อง');
       return;
     }
-    const name = lessonStdName.trim();
-    if (!name) {
-      showNotice('กรุณากรอกชื่อ - นามสกุล นักศึกษาให้ครบถ้วน');
+
+    const id = idCheck.clean;
+    if (checkCrossLevelBlocked(id, lessonStdName, currentLevel, roster)) {
       return;
     }
 
-    const id = idCheck.clean;
+    const nameCheck = validateStudentName(lessonStdName);
+    if (!nameCheck.valid) {
+      showNotice(nameCheck.error, 'ชื่อ - นามสกุล ไม่ถูกต้อง');
+      return;
+    }
+    const name = nameCheck.clean;
     const normId = normalizeStdId(id);
 
     let currentRecords = records;
@@ -2187,6 +2250,10 @@ export default function App() {
     return Object.entries(map);
   }, [courses]);
 
+  const isLessonLoginBlocked =
+    (lessonIdLevelCheck !== null && lessonIdLevelCheck.status !== 'ok') ||
+    (lessonRosterCheck !== null && lessonRosterCheck.found && !lessonRosterCheck.allowed);
+
   return (
     <>
       {!bootResolved && !teacherBypass && (
@@ -2461,7 +2528,7 @@ export default function App() {
                   <div className="gemini-section-head">
                     <div>
                       <h2>เลือกระดับชั้นเพื่อเข้าเรียน</h2>
-                      <p>เลือกหมวดระดับชั้นของนักศึกษาเพื่อดูรายวิชาและครั้งที่เปิดสอน (ล็อคเข้าเรียนตามระดับชั้นในรายชื่อ)</p>
+                      <p>เลือกหมวดระดับชั้นของนักศึกษาเพื่อดูรายวิชาและครั้งที่เปิดสอน (ล็อคตามรหัสหลักที่ 4 และรายชื่อประจำเทอม)</p>
                     </div>
                   </div>
                   <div className="level-selection">
@@ -2525,7 +2592,7 @@ export default function App() {
                     </button>
                   </div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--pastel-purple-dark)', background: 'var(--pastel-purple-light)', border: '1px solid #C7D2FE', padding: '8px 12px', borderRadius: '10px', marginBottom: '14px' }}>
-                    <i className="fa-solid fa-lock"></i> เฉพาะนักศึกษาที่มีรายชื่ออยู่ในระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}</strong> เท่านั้น (ระบบตรวจสอบจากรายชื่อที่ครูนำเข้า ห้ามทำข้ามระดับชั้น)
+                    <i className="fa-solid fa-lock"></i> เฉพาะนักศึกษาระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น (รหัสหลักที่ 4 เป็นเลข 2)' : 'ม.ปลาย (รหัสหลักที่ 4 เป็นเลข 3)'}</strong> เท่านั้น ห้ามเข้าเรียนข้ามระดับชั้น
                   </div>
                   <div>
                     {groupedLevelCourses.map((course) => (
@@ -2585,10 +2652,13 @@ export default function App() {
                   <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '14px' }}>กรอกรหัสนักศึกษาเพื่อเช็คชื่อเข้าเรียนอัตโนมัติ</p>
                   <div className="std-id-warning-box">
                     <i className="fa-solid fa-triangle-exclamation" style={{ color: 'var(--warning)' }}></i>{' '}
-                    <strong>คำเตือน:</strong> รหัสนักศึกษาต้อง<strong>ขึ้นต้นด้วยเลข 6 และมี 10 หลักเท่านั้น</strong> (เช่น 69xxxxxxxx) และต้องเข้าเรียนตรงตามระดับชั้นของตนเองเท่านั้น
+                    <strong>คำเตือน:</strong> รหัสนักศึกษาต้อง<strong>ขึ้นต้นด้วยเลข 6 และมี 10 หลักเท่านั้น</strong> โดยหลักที่ 4 บอกระดับชั้น
+                    (<strong>เลข 2 = ม.ต้น</strong> / <strong>เลข 3 = ม.ปลาย</strong>) และช่องชื่อห้ามใส่ตัวเลขครับ
                   </div>
                   <div className="input-group">
-                    <label>รหัสนักศึกษา (ขึ้นต้นด้วย 6 · จำนวน 10 หลัก)</label>
+                    <label>
+                      รหัสนักศึกษา (ขึ้นต้นด้วย 6 · 10 หลัก · หลักที่ 4 = {currentLevel === 'm-ton' ? 'เลข 2 ม.ต้น' : 'เลข 3 ม.ปลาย'})
+                    </label>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -2600,24 +2670,65 @@ export default function App() {
                         if (clean.length === 10 && !lessonStdName.trim()) {
                           const hit = findRosterLevelMatch(clean, roster);
                           if (hit && hit.primary.stdName && hit.entries.some((en) => en.term === hit.primary.term && en.level === currentLevel)) {
-                            setLessonStdName(hit.primary.stdName);
+                            setLessonStdName(sanitizeStudentNameInput(hit.primary.stdName));
                           }
                         }
                       }}
-                      placeholder="เช่น 6912345678"
+                      placeholder={currentLevel === 'm-ton' ? 'เช่น 6912345678' : 'เช่น 6913345678'}
                     />
                     {renderStdIdValidationHint(lessonStdId)}
-                    {lessonRosterCheck && lessonRosterCheck.found && lessonRosterCheck.allowed && (
-                      <div style={{ marginTop: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--success-bg)', border: '1px solid #A7F3D0', color: '#065F46', fontSize: '0.82rem', fontWeight: 600 }}>
+
+                    {lessonIdLevelCheck && lessonIdLevelCheck.status === 'ok' && (
+                      <div style={{ marginTop: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--success-bg)', border: '1px solid #A7F3D0', color: '#065F46', fontSize: '0.82rem', fontWeight: 600, textAlign: 'left' }}>
+                        <i className="fa-solid fa-circle-check"></i> รหัสหลักที่ 4 (เลข {lessonIdLevelCheck.fourthDigit}) ตรงกับระดับ{' '}
+                        {currentLevel === 'm-ton' ? 'มัธยมศึกษาตอนต้น (ม.ต้น)' : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)'}
+                      </div>
+                    )}
+
+                    {lessonIdLevelCheck && lessonIdLevelCheck.status === 'wrong_level' && (
+                      <div className="paste-warning-alert" style={{ marginTop: '10px', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start' }}>
+                        <div>
+                          <i className="fa-solid fa-ban"></i>{' '}
+                          <strong>เข้าเรียนผิดระดับ!</strong> รหัสหลักที่ 4 เป็นเลข <strong>&ldquo;{lessonIdLevelCheck.fourthDigit}&rdquo;</strong> ซึ่งเป็นรหัสของระดับ{' '}
+                          <strong>{lessonIdLevelCheck.inferredLevel === 'm-ton' ? 'มัธยมศึกษาตอนต้น (ม.ต้น)' : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)'}</strong>{' '}
+                          ไม่สามารถเข้าเรียนระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}</strong> ได้ครับ
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ background: '#BE123C' }}
+                          onClick={() => {
+                            setCurrentLevel(lessonIdLevelCheck.inferredLevel);
+                            navigate('view-lessons');
+                          }}
+                        >
+                          <i className="fa-solid fa-arrow-right"></i> ย้ายไปหน้าวิชา {lessonIdLevelCheck.inferredLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'} ทันที
+                        </button>
+                      </div>
+                    )}
+
+                    {lessonIdLevelCheck && lessonIdLevelCheck.status === 'invalid_digit' && (
+                      <div className="paste-warning-alert" style={{ marginTop: '10px', textAlign: 'left' }}>
+                        <span>
+                          <i className="fa-solid fa-circle-exclamation"></i>{' '}
+                          <strong>เข้าเรียนผิดระดับ / รหัสหลักที่ 4 ไม่ถูกต้อง:</strong> เลขหลักที่ 4 คือ &ldquo;{lessonIdLevelCheck.fourthDigit}&rdquo;
+                          {lessonIdLevelCheck.fourthDigit === '1' ? ' (ระดับประถมศึกษา)' : ''} — ระบบนี้รับเฉพาะเลข <strong>2 (ม.ต้น)</strong> หรือเลข <strong>3 (ม.ปลาย)</strong> เท่านั้นครับ
+                        </span>
+                      </div>
+                    )}
+
+                    {lessonRosterCheck && lessonRosterCheck.found && lessonRosterCheck.allowed && (!lessonIdLevelCheck || lessonIdLevelCheck.status === 'ok') && (
+                      <div style={{ marginTop: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--success-bg)', border: '1px solid #A7F3D0', color: '#065F46', fontSize: '0.82rem', fontWeight: 600, textAlign: 'left' }}>
                         <i className="fa-solid fa-circle-check"></i> พบรายชื่อในระดับ {currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'} (เทอม {lessonRosterCheck.registeredTerm}
                         {lessonRosterCheck.registeredName ? ` · ${lessonRosterCheck.registeredName}` : ''})
                       </div>
                     )}
-                    {lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed && (
+
+                    {lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed && (!lessonIdLevelCheck || lessonIdLevelCheck.status === 'ok') && (
                       <div className="paste-warning-alert" style={{ marginTop: '10px', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start' }}>
                         <div>
                           <i className="fa-solid fa-lock"></i>{' '}
-                          <strong>ล็อคระดับชั้น (ห้ามทำข้ามระดับ):</strong> รหัสนักศึกษานี้อยู่ในรายชื่อระดับ{' '}
+                          <strong>เข้าเรียนผิดระดับ (ตามรายชื่อเทอม):</strong> รหัสนักศึกษานี้อยู่ในรายชื่อระดับ{' '}
                           <strong>{lessonRosterCheck.registeredLevel === 'm-ton' ? 'มัธยมศึกษาตอนต้น (ม.ต้น)' : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)'}</strong>{' '}
                           (เทอม {lessonRosterCheck.registeredTerm}) จึงไม่สามารถเข้าเรียนระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}</strong> ได้ครับ
                         </div>
@@ -2627,7 +2738,9 @@ export default function App() {
                           style={{ background: '#BE123C' }}
                           onClick={() => {
                             setCurrentLevel(lessonRosterCheck.registeredLevel);
-                            if (lessonRosterCheck.registeredName && !lessonStdName.trim()) setLessonStdName(lessonRosterCheck.registeredName);
+                            if (lessonRosterCheck.registeredName && !lessonStdName.trim()) {
+                              setLessonStdName(sanitizeStudentNameInput(lessonRosterCheck.registeredName));
+                            }
                             navigate('view-lessons');
                           }}
                         >
@@ -2637,22 +2750,43 @@ export default function App() {
                     )}
                   </div>
                   <div className="input-group">
-                    <label>ชื่อ - นามสกุล นักศึกษา</label>
-                    <input type="text" value={lessonStdName} onChange={(e) => setLessonStdName(e.target.value)} placeholder="ชื่อ นามสกุล จริง" />
+                    <label>ชื่อ - นามสกุล นักศึกษา (ห้ามใส่ตัวเลข)</label>
+                    <input
+                      type="text"
+                      value={lessonStdName}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (/[0-9๐-๙]/.test(raw)) {
+                          setNameBlockedDigitHint(true);
+                        } else {
+                          setNameBlockedDigitHint(false);
+                        }
+                        setLessonStdName(sanitizeStudentNameInput(raw));
+                      }}
+                      placeholder="ชื่อ นามสกุล จริง (ห้ามมีตัวเลข)"
+                    />
+                    <div className={`std-id-hint ${nameBlockedDigitHint ? 'invalid' : 'neutral'}`}>
+                      <span>
+                        <i className={`fa-solid ${nameBlockedDigitHint ? 'fa-circle-exclamation' : 'fa-circle-info'}`}></i>{' '}
+                        {nameBlockedDigitHint
+                          ? 'ห้ามใส่ตัวเลขในช่องชื่อ - นามสกุล! ระบบลบตัวเลขออกให้อัตโนมัติแล้วครับ'
+                          : 'กรอกเฉพาะชื่อ - นามสกุลจริงเท่านั้น ห้ามใส่ตัวเลขหรือรหัสนักศึกษา'}
+                      </span>
+                    </div>
                   </div>
                   <button
                     type="button"
                     className="btn"
-                    disabled={lessonStartBusy || Boolean(lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed)}
+                    disabled={lessonStartBusy || isLessonLoginBlocked}
                     onClick={startLearningLesson}
                   >
                     {lessonStartBusy ? (
                       <>
                         <i className="fa-solid fa-spinner fa-spin"></i> กำลังตรวจสอบประวัติเดิม...
                       </>
-                    ) : lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed ? (
+                    ) : isLessonLoginBlocked ? (
                       <>
-                        <i className="fa-solid fa-lock"></i> ถูกล็อค (กรุณาเข้าเรียนตามระดับชั้นของตนเอง)
+                        <i className="fa-solid fa-lock"></i> เข้าเรียนผิดระดับ! (กรุณาย้ายไประดับชั้นที่ถูกต้อง)
                       </>
                     ) : (
                       'เช็คชื่อและเริ่มศึกษาเนื้อหา'
