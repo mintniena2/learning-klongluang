@@ -11,7 +11,6 @@ import {
   getLessonSequenceSteps,
 } from './data/coursesData';
 import type {
-  RosterColumnDef,
   AiGradeResult,
   CategoryGameItem,
   CmsSettings,
@@ -21,13 +20,13 @@ import type {
   LessonGameMode,
   MaintenanceState,
   MatchingPair,
+  RosterColumnDef,
   RosterStudentEntry,
   SequenceStep,
   StudentRecord,
   TermAttendanceEntry,
   TrashedRecord,
   ViewId,
-  
 } from './types/classroom';
 import { evaluateAssignmentWithAi } from './utils/aiGrader';
 import {
@@ -46,6 +45,7 @@ import {
   loadCachedTrash,
   loadCmsSettings,
   loadLessonOverrides,
+  loadRosterColumnsLocal,
   loadRosterLocal,
   normalizeStdId,
   resolveFallbackImageUrl,
@@ -56,6 +56,7 @@ import {
   saveLessonOverridesLocal,
   saveLessonOverrideToCloud,
   saveMaintenanceStateLocal,
+  saveRosterColumnsLocal,
   saveRosterLocal,
   saveRosterToCloud,
   saveTermAttendanceToStore,
@@ -63,8 +64,6 @@ import {
   syncTrashStateToCloud,
   validateStudentId,
   type LessonOverrideEntry,
-  loadRosterColumnsLocal,
-  saveRosterColumnsLocal,
 } from './utils/cloudSync';
 import { findSelfDuplicateTaskPairs } from './utils/duplicateCheck';
 
@@ -3971,7 +3970,7 @@ export default function App() {
                         style={{ background: '#0F172A', color: '#38BDF8' }}
                         onClick={() => setRosterModalOpen(true)}
                       >
-                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / รีพอร์ทหมดสิทธิ์สอบ ({roster.length})
+                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / ตรวจส่งงาน ({roster.length})
                       </button>
                       <button
                         type="button"
@@ -4049,7 +4048,7 @@ export default function App() {
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    นำเข้ารายชื่อประจำเทอม ทำรีพอร์ทงานค้าง/หมดสิทธิ์สอบ เช็คชื่อ ตรวจใบงานด้วย AI นำเข้าคะแนนจาก Excel ลบตัวเทสลงถังขยะ และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
+                    นำเข้ารายชื่อประจำเทอม (เพิ่ม/ลดคอลัมน์เองได้) เชื่อมตรวจส่งงานด้วยรหัสนักศึกษา และครูกำหนดสถานะเอง เช็คชื่อ ตรวจใบงานด้วย AI นำเข้าคะแนนจาก Excel และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
                   </p>
 
                   <div className="teacher-metrics-grid">
@@ -4390,7 +4389,7 @@ export default function App() {
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
 
-          {/* MODAL: ROSTER & MISSING WORK / EXAM ELIGIBILITY REPORT */}
+          {/* MODAL: ROSTER & MISSING WORK (MANUAL STATUS BY TEACHER) */}
           <RosterReportModal
             isOpen={rosterModalOpen}
             onClose={() => setRosterModalOpen(false)}
