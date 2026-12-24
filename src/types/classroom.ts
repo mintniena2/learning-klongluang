@@ -114,6 +114,14 @@ export interface StudentRecord {
   termattendancescore?: number | string;
 }
 
+export interface RosterStudentEntry {
+  stdId: string;
+  stdName: string;
+  level: CourseLevel;
+  term: string;
+  groupName?: string;
+}
+
 export interface TrashedRecord {
   trashKey: string;
   deletedAt: string;
