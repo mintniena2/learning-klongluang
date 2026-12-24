@@ -55,6 +55,51 @@ export function normalizeStdId(id: unknown): string {
   return s.replace(/[\s\-'\u200B\u00A0]/g, '').replace(/^0+/, '');
 }
 
+export function sanitizeStudentIdInput(raw: string): string {
+  return String(raw || '').replace(/\D/g, '').slice(0, 10);
+}
+
+export function getLevelFromStudentId(rawId: string): CourseLevel | null {
+  const clean = sanitizeStudentIdInput(rawId);
+  if (clean.length < 4 || !clean.startsWith('6')) return null;
+  const fourthDigit = clean[3];
+  if (fourthDigit === '2') return 'm-ton';
+  if (fourthDigit === '3') return 'm-ปลาย';
+  return null;
+}
+
+export function sanitizeStudentNameInput(raw: string): string {
+  return String(raw || '').replace(/[0-9๐-๙]/g, '');
+}
+
+export function validateStudentName(rawName: string): { valid: boolean; clean: string; error: string } {
+  const raw = String(rawName || '').trim();
+  if (!raw) {
+    return {
+      valid: false,
+      clean: '',
+      error: 'กรุณากรอกชื่อ - นามสกุล นักศึกษาให้ครบถ้วน',
+    };
+  }
+  if (/[0-9๐-๙]/.test(raw)) {
+    return {
+      valid: false,
+      clean: sanitizeStudentNameInput(raw).trim(),
+      error: 'ช่องชื่อ - นามสกุล ห้ามมีตัวเลขครับ (กรุณากรอกเฉพาะชื่อ - นามสกุลจริง)',
+    };
+  }
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  const lettersOnly = clean.replace(/[^\u0E01-\u0E2Ea-zA-Z]/g, '');
+  if (lettersOnly.length < 2) {
+    return {
+      valid: false,
+      clean,
+      error: 'กรุณากรอกชื่อ - นามสกุลจริงให้ถูกต้อง (อย่างน้อย 2 ตัวอักษร)',
+    };
+  }
+  return { valid: true, clean, error: '' };
+}
+
 export function parseCourseLevelValue(val: unknown): CourseLevel | null {
   const s = String(val ?? '').trim().toLowerCase().replace(/\s+/g, '');
   if (!s) return null;
@@ -113,15 +158,15 @@ export function reconcileRosterLevels(
       }
     }
 
+    if (!detected) {
+      detected = getLevelFromStudentId(entry.stdId);
+    }
+
     if (detected && detected !== entry.level) {
       return { ...entry, level: detected };
     }
     return entry;
   });
-}
-
-export function sanitizeStudentIdInput(raw: string): string {
-  return String(raw || '').replace(/\D/g, '').slice(0, 10);
 }
 
 export function validateStudentId(rawId: string): { valid: boolean; clean: string; error: string } {
