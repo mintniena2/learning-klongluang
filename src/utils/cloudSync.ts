@@ -5,6 +5,7 @@ import type {
   CoursesByLevel,
   Lesson,
   MaintenanceState,
+  RosterColumnDef,
   RosterStudentEntry,
   StudentRecord,
   TermAttendanceEntry,
@@ -24,6 +25,13 @@ const TRASH_CACHE_KEY = 'clc_trash_cache';
 const CMS_SETTINGS_KEY = 'clc_cms_settings';
 const CMS_LESSONS_KEY = 'clc_cms_lesson_overrides';
 const ROSTER_CACHE_KEY = 'clc_student_roster_cache';
+const ROSTER_COLUMNS_CACHE_KEY = 'clc_student_roster_columns_cache';
+
+export const DEFAULT_ROSTER_COLUMNS: RosterColumnDef[] = [
+  { key: 'stdId', label: 'รหัสนักศึกษา', required: true },
+  { key: 'stdName', label: 'ชื่อ - นามสกุล' },
+  { key: 'groupName', label: 'กลุ่ม / ศูนย์เรียน' },
+];
 
 export const DEFAULT_CMS_SETTINGS: CmsSettings = {
   newsHeading: 'ประกาศสำหรับนักศึกษา ศรช. ปีการศึกษา 2569 ภาคเรียนที่ 2',
@@ -196,6 +204,28 @@ export function loadRosterLocal(): RosterStudentEntry[] {
 export function saveRosterLocal(roster: RosterStudentEntry[]): void {
   try {
     localStorage.setItem(ROSTER_CACHE_KEY, JSON.stringify(roster));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRosterColumnsLocal(): RosterColumnDef[] {
+  try {
+    const raw = localStorage.getItem(ROSTER_COLUMNS_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const hasStdId = parsed.some((c: RosterColumnDef) => c && c.key === 'stdId');
+      if (hasStdId) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_ROSTER_COLUMNS.map((c) => ({ ...c }));
+}
+
+export function saveRosterColumnsLocal(columns: RosterColumnDef[]): void {
+  try {
+    localStorage.setItem(ROSTER_COLUMNS_CACHE_KEY, JSON.stringify(columns));
   } catch {
     // ignore
   }
@@ -490,8 +520,13 @@ export async function syncTrashStateToCloud(
   }
 }
 
-export async function saveRosterToCloud(roster: RosterStudentEntry[]): Promise<void> {
+export async function saveRosterToCloud(
+  roster: RosterStudentEntry[],
+  columns?: RosterColumnDef[]
+): Promise<void> {
   saveRosterLocal(roster);
+  const colsToSave = columns && columns.length > 0 ? columns : loadRosterColumnsLocal();
+  saveRosterColumnsLocal(colsToSave);
 
   const cloudRow: StudentRecord = {
     stdId: '__SYSTEM_ROSTER__',
@@ -506,6 +541,7 @@ export async function saveRosterToCloud(roster: RosterStudentEntry[]): Promise<v
     bestQuizScore: 0,
     quizPassed: false,
     assignmentAnswers: {
+      columns: colsToSave,
       items: roster,
     },
     assignmentScore: roster.length,
@@ -578,6 +614,7 @@ export interface CloudFetchResult {
   lessonOverrides: Record<string, LessonOverrideEntry>;
   maintenance: MaintenanceState;
   roster: RosterStudentEntry[];
+  rosterColumns: RosterColumnDef[];
   hasV2SheetTrash: boolean;
 }
 
@@ -671,6 +708,7 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
     const lessonOverrides: Record<string, LessonOverrideEntry> = { ...loadLessonOverrides() };
     let maintenance: MaintenanceState = getMaintenanceState();
     let rosterList: RosterStudentEntry[] = loadRosterLocal();
+    let rosterColumns: RosterColumnDef[] = loadRosterColumnsLocal();
 
     data.forEach((rawItem: Record<string, unknown>) => {
       const r = normalizeRawRecord(rawItem);
@@ -708,16 +746,42 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
 
       if (lId === '__STUDENT_ROSTER__') {
         const obj = r.assignmentAnswers as Record<string, unknown>;
+        if (obj && Array.isArray(obj.columns) && obj.columns.length > 0) {
+          const parsedCols = obj.columns
+            .map((c: unknown) => {
+              const col = c as Record<string, unknown>;
+              return {
+                key: String(col.key ?? '').trim(),
+                label: String(col.label ?? '').trim(),
+                required: Boolean(col.required),
+              };
+            })
+            .filter((c) => c.key !== '' && c.label !== '');
+          if (parsedCols.some((c) => c.key === 'stdId')) {
+            rosterColumns = parsedCols;
+            saveRosterColumnsLocal(rosterColumns);
+          }
+        }
         if (obj && Array.isArray(obj.items)) {
           rosterList = obj.items
             .map((it: unknown) => {
               const row = it as Record<string, unknown>;
+              const rawExtra = row.extraFields;
+              const extraFields: Record<string, string> = {};
+              if (rawExtra && typeof rawExtra === 'object' && !Array.isArray(rawExtra)) {
+                Object.entries(rawExtra as Record<string, unknown>).forEach(([k, v]) => {
+                  extraFields[k] = String(v ?? '');
+                });
+              }
               return {
                 stdId: String(row.stdId ?? '').trim(),
                 stdName: String(row.stdName ?? '').trim(),
                 level: (row.level === 'm-ปลาย' ? 'm-ปลาย' : 'm-ton') as CourseLevel,
                 term: String(row.term ?? '2/2569').trim(),
                 groupName: String(row.groupName ?? '').trim(),
+                extraFields,
+                manualStatus: String(row.manualStatus ?? '').trim(),
+                teacherNote: String(row.teacherNote ?? '').trim(),
               };
             })
             .filter((x) => x.stdId !== '');
@@ -840,6 +904,7 @@ export async function fetchAllFromCloud(): Promise<CloudFetchResult | null> {
       lessonOverrides,
       maintenance,
       roster: rosterList,
+      rosterColumns,
       hasV2SheetTrash,
     };
   } catch (err) {
