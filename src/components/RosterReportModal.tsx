@@ -101,7 +101,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     return Array.from(set);
   }, [roster]);
 
-  // รวบรวมสถานะที่ครูเคยตั้งไว้แล้วมาเพิ่มในตัวเลือกอัตโนมัติ
   const allStatusOptions = useMemo(() => {
     const set = new Set<string>(customStatusChoices);
     roster.forEach((r) => {
@@ -213,6 +212,48 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     ).length;
     return { total, neverSubmitted, hasMissing, complete, unsetStatus, ineligibleMarked };
   }, [reportRows]);
+
+  const mappedPreviewEntries = useMemo(() => {
+    if (rawMatrix.length === 0) return [];
+    const dataRows = firstRowIsHeader ? rawMatrix.slice(1) : rawMatrix;
+    return dataRows
+      .map((cells, rIdx) => {
+        let entry: RosterStudentEntry = {
+          stdId: '',
+          stdName: '',
+          level: selectedLevel,
+          term: selectedTerm,
+          groupName: '',
+          extraFields: {},
+          manualStatus: '',
+          teacherNote: '',
+        };
+        cells.forEach((cellVal, cIdx) => {
+          const targetKey = colMapping[cIdx];
+          if (!targetKey || targetKey === '__SKIP__') return;
+          entry = setRosterCellValue(entry, targetKey, cellVal);
+        });
+        if (!entry.stdName.trim()) {
+          const nameParts = rosterColumns
+            .filter(
+              (c) =>
+                c.key !== 'stdId' &&
+                (c.label.includes('ชื่อ') || c.label.includes('สกุล') || c.label.toLowerCase().includes('name'))
+            )
+            .map((c) => getRosterCellValue(entry, c.key).trim())
+            .filter(Boolean);
+          if (nameParts.length > 0) {
+            entry.stdName = nameParts.join(' ');
+          }
+        }
+        return {
+          rowKey: `prev_${rIdx}`,
+          entry,
+          idError: validateImportedStdId(entry.stdId),
+        };
+      })
+      .filter((item) => item.entry.stdId !== '' || item.entry.stdName !== '' || Object.values(item.entry.extraFields || {}).some(Boolean));
+  }, [rawMatrix, firstRowIsHeader, colMapping, selectedLevel, selectedTerm, rosterColumns]);
 
   if (!isOpen) return null;
 
@@ -344,49 +385,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
     setStatusBanner('สร้างคอลัมน์จากหัวตาราง Excel และจับคู่ให้อัตโนมัติเรียบร้อยแล้ว!');
   };
 
-  const mappedPreviewEntries = useMemo(() => {
-    if (rawMatrix.length === 0) return [];
-    const dataRows = firstRowIsHeader ? rawMatrix.slice(1) : rawMatrix;
-    return dataRows
-      .map((cells, rIdx) => {
-        let entry: RosterStudentEntry = {
-          stdId: '',
-          stdName: '',
-          level: selectedLevel,
-          term: selectedTerm,
-          groupName: '',
-          extraFields: {},
-          manualStatus: '',
-          teacherNote: '',
-        };
-        cells.forEach((cellVal, cIdx) => {
-          const targetKey = colMapping[cIdx];
-          if (!targetKey || targetKey === '__SKIP__') return;
-          entry = setRosterCellValue(entry, targetKey, cellVal);
-        });
-        // ถ้าไม่ได้แมป stdName โดยตรง แต่มีคอลัมน์ชื่อ/นามสกุล ให้รวมมาใส่ stdName ให้ด้วย
-        if (!entry.stdName.trim()) {
-          const nameParts = rosterColumns
-            .filter(
-              (c) =>
-                c.key !== 'stdId' &&
-                (c.label.includes('ชื่อ') || c.label.includes('สกุล') || c.label.toLowerCase().includes('name'))
-            )
-            .map((c) => getRosterCellValue(entry, c.key).trim())
-            .filter(Boolean);
-          if (nameParts.length > 0) {
-            entry.stdName = nameParts.join(' ');
-          }
-        }
-        return {
-          rowKey: `prev_${rIdx}`,
-          entry,
-          idError: validateImportedStdId(entry.stdId),
-        };
-      })
-      .filter((item) => item.entry.stdId !== '' || item.entry.stdName !== '' || Object.values(item.entry.extraFields || {}).some(Boolean));
-  }, [rawMatrix, firstRowIsHeader, colMapping, selectedLevel, selectedTerm, rosterColumns]);
-
   const validMappedRows = mappedPreviewEntries.filter((r) => !r.idError);
   const invalidMappedRows = mappedPreviewEntries.filter((r) => r.idError);
 
@@ -410,7 +408,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
       const norm = normalizeStdId(entry.stdId) || entry.stdId;
       const k = `${selectedTerm}__${selectedLevel}__${norm}`;
       const existing = map.get(k);
-      // คงสถานะที่ครูเคยกำหนดไว้เดิมถ้ามีการนำเข้าซ้ำ
       map.set(k, {
         ...entry,
         extraFields: {
@@ -943,7 +940,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   </div>
                 </div>
 
-                {/* กล่องจับคู่ทีละคอลัมน์ */}
                 <div
                   style={{
                     display: 'grid',
@@ -1084,7 +1080,7 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             </div>
 
-            {/* ตารางรายชื่อที่บันทึกไว้ในเทอม (แก้ค่าในช่องได้ทันที) */}
+            {/* ตารางรายชื่อที่บันทึกไว้ในเทอม */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                 <h4 style={{ fontSize: '0.92rem', color: 'var(--text-dark)', margin: 0 }}>
@@ -1226,7 +1222,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
               </div>
             ) : (
               <div>
-                {/* ตัวกรองขอบเขตงานที่ตรวจ & ตัวเลือกสถานะของครู */}
                 <div className="cms-subcard" style={{ marginBottom: '12px' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
                     <div className="input-group" style={{ marginBottom: 0 }}>
@@ -1292,7 +1287,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   </div>
                 </div>
 
-                {/* การ์ดสรุปข้อมูล (ตามจริง ไม่ตัดสินแทนครู) */}
                 <div className="score-breakdown-grid" style={{ marginBottom: '12px' }}>
                   <div className="score-pill-box purple">
                     <span>รายชื่อทั้งหมดในเทอม</span>
@@ -1324,7 +1318,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   </div>
                 </div>
 
-                {/* แถบกรอง + ปุ่ม Export */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     {[
@@ -1408,7 +1401,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   </div>
                 </div>
 
-                {/* แถบค้นหา + กำหนดสถานะหลายคนพร้อมกัน */}
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <input
                     type="text"
@@ -1470,7 +1462,6 @@ export const RosterReportModal: React.FC<RosterReportModalProps> = ({
                   )}
                 </div>
 
-                {/* ตารางหลัก */}
                 <div className="table-container" style={{ maxHeight: '410px', overflowY: 'auto' }}>
                   <table>
                     <thead>
