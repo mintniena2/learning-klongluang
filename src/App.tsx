@@ -11,6 +11,7 @@ import {
   getLessonSequenceSteps,
 } from './data/coursesData';
 import type {
+  RosterColumnDef,
   AiGradeResult,
   CategoryGameItem,
   CmsSettings,
@@ -26,6 +27,7 @@ import type {
   TermAttendanceEntry,
   TrashedRecord,
   ViewId,
+  
 } from './types/classroom';
 import { evaluateAssignmentWithAi } from './utils/aiGrader';
 import {
@@ -61,6 +63,8 @@ import {
   syncTrashStateToCloud,
   validateStudentId,
   type LessonOverrideEntry,
+  loadRosterColumnsLocal,
+  saveRosterColumnsLocal,
 } from './utils/cloudSync';
 import { findSelfDuplicateTaskPairs } from './utils/duplicateCheck';
 
@@ -296,6 +300,7 @@ export default function App() {
   const [records, setRecords] = useState<StudentRecord[]>(() => loadCachedRecords());
   const [trashItems, setTrashItems] = useState<TrashedRecord[]>(() => loadCachedTrash());
   const [roster, setRoster] = useState<RosterStudentEntry[]>(() => loadRosterLocal());
+  const [rosterColumns, setRosterColumns] = useState<RosterColumnDef[]>(() => loadRosterColumnsLocal());
   const [hasV2SheetTrash, setHasV2SheetTrash] = useState(false);
   const [cmsSettings, setCmsSettings] = useState<CmsSettings>(() => loadCmsSettings());
   const [lessonOverrides, setLessonOverrides] = useState<Record<string, LessonOverrideEntry>>(() =>
@@ -457,6 +462,7 @@ export default function App() {
         setRecords(res.records);
         setTrashItems(res.trash);
         setRoster(res.roster);
+        setRosterColumns(res.rosterColumns);
         setCmsSettings(res.cmsSettings);
         setLessonOverrides(res.lessonOverrides);
         setMaintenance(res.maintenance);
@@ -2056,10 +2062,15 @@ export default function App() {
     }
   };
 
-  const handleSaveRoster = async (nextRoster: RosterStudentEntry[]) => {
+  const handleSaveRoster = async (
+    nextRoster: RosterStudentEntry[],
+    nextColumns: RosterColumnDef[]
+  ) => {
     setRoster(nextRoster);
+    setRosterColumns(nextColumns);
     saveRosterLocal(nextRoster);
-    await saveRosterToCloud(nextRoster);
+    saveRosterColumnsLocal(nextColumns);
+    await saveRosterToCloud(nextRoster, nextColumns);
   };
 
   const setCloudMaintenance = async (enabled: boolean, customMessage?: string) => {
@@ -4386,6 +4397,7 @@ export default function App() {
             courses={courses}
             records={validRecords}
             roster={roster}
+            rosterColumns={rosterColumns}
             onSaveRoster={handleSaveRoster}
             onAlert={showNotice}
           />
