@@ -1,3 +1,4 @@
+tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InClassModal } from './components/InClassModal';
 import { RosterReportModal } from './components/RosterReportModal';
@@ -81,6 +82,7 @@ interface ConfirmDialogState {
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
 }
+
 interface SelectedAiReviewItem {
   key: string;
   record: StudentRecord;
@@ -159,7 +161,6 @@ function StudentQuickLookup({
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
-
   const trimmed = query.trim();
   const normQ = normalizeStdId(trimmed);
 
@@ -205,11 +206,9 @@ function StudentQuickLookup({
               const exact = matches.find(
                 (m) => m.stdId === trimmed || (normQ !== '' && normalizeStdId(m.stdId) === normQ)
               );
-              if (exact) {
-                handlePick(exact);
-              } else if (matches.length === 1) {
-                handlePick(matches[0]);
-              } else if (matches.length === 0 && isValidNewTenDigits && onUseNewId) {
+              if (exact) handlePick(exact);
+              else if (matches.length === 1) handlePick(matches[0]);
+              else if (matches.length === 0 && isValidNewTenDigits && onUseNewId) {
                 onUseNewId(trimmed);
                 setQuery('');
                 setOpen(false);
@@ -231,19 +230,13 @@ function StudentQuickLookup({
           </button>
         )}
       </div>
-
       {open && trimmed.length > 0 && (
         <div className="std-lookup-dropdown">
           {matches.length > 0 ? (
             matches.map((u) => {
               const badgeText = getExtraBadge ? getExtraBadge(u.stdId) : null;
               return (
-                <button
-                  key={u.stdId}
-                  type="button"
-                  className="std-lookup-item"
-                  onClick={() => handlePick(u)}
-                >
+                <button key={u.stdId} type="button" className="std-lookup-item" onClick={() => handlePick(u)}>
                   <div>
                     <strong className="font-mono-num" style={{ color: 'var(--pastel-purple-dark)', fontSize: '0.9rem' }}>
                       {u.stdId}
@@ -345,7 +338,6 @@ export default function App() {
   const [readLiked, setReadLiked] = useState(false);
   const readTimerRef = useRef<number | null>(null);
 
-  // เกมทบทวนก่อนทำใบงาน (รองรับ 4 โหมด: matching, flip, sequence, category)
   const [matchingCompleted, setMatchingCompleted] = useState(false);
   const [matchingPairs, setMatchingPairs] = useState<MatchingPair[]>([]);
   const [matchingLeftOrder, setMatchingLeftOrder] = useState<MatchingPair[]>([]);
@@ -368,13 +360,11 @@ export default function App() {
   const [flippedCardUids, setFlippedCardUids] = useState<string[]>([]);
   const [flipMismatchUids, setFlipMismatchUids] = useState<string[]>([]);
 
-  // โหมด 3: เกมเรียงลำดับขั้นตอน (Sequence)
   const [sequenceTargetSteps, setSequenceTargetSteps] = useState<SequenceStep[]>([]);
   const [sequenceBank, setSequenceBank] = useState<SequenceStep[]>([]);
   const [sequencePlacedIds, setSequencePlacedIds] = useState<string[]>([]);
   const [sequenceWrongSlotIndices, setSequenceWrongSlotIndices] = useState<number[]>([]);
 
-  // โหมด 4: เกมแยกหมวดหมู่ไว (Category Sort)
   const [categoryNames, setCategoryNames] = useState<string[]>([]);
   const [categoryQueue, setCategoryQueue] = useState<CategoryGameItem[]>([]);
   const [categoryTotalCount, setCategoryTotalCount] = useState(0);
@@ -453,6 +443,40 @@ export default function App() {
   const [editStdNameInput, setEditStdNameInput] = useState('');
   const [editStdAllSessions, setEditStdAllSessions] = useState(true);
   const [editStdBusy, setEditStdBusy] = useState(false);
+
+  const findRosterLevelMatch = useCallback(
+    (rawId: string, rosterList: RosterStudentEntry[]) => {
+      const norm = normalizeStdId(rawId);
+      if (!norm) return null;
+      const entries = rosterList.filter((r) => normalizeStdId(r.stdId) === norm);
+      if (entries.length === 0) return null;
+      const sorted = [...entries].sort((a, b) => {
+        const [ta, ya] = String(a.term || '').split('/').map(Number);
+        const [tb, yb] = String(b.term || '').split('/').map(Number);
+        if ((yb || 0) !== (ya || 0)) return (yb || 0) - (ya || 0);
+        return (tb || 0) - (ta || 0);
+      });
+      return { entries: sorted, primary: sorted[0] };
+    },
+    []
+  );
+
+  const lessonRosterCheck = useMemo(() => {
+    const clean = sanitizeStudentIdInput(lessonStdId);
+    if (clean.length !== 10) return null;
+    const hit = findRosterLevelMatch(clean, roster);
+    if (!hit) return { found: false as const };
+    const latestTerm = hit.primary.term;
+    const latestEntries = hit.entries.filter((e) => e.term === latestTerm);
+    const allowed = latestEntries.some((e) => e.level === currentLevel);
+    return {
+      found: true as const,
+      allowed,
+      registeredLevel: hit.primary.level,
+      registeredName: hit.primary.stdName,
+      registeredTerm: latestTerm,
+    };
+  }, [lessonStdId, roster, currentLevel, findRosterLevelMatch]);
 
   const syncFromCloud = useCallback(
     async (showSuccessToast = false) => {
@@ -655,6 +679,32 @@ export default function App() {
     navigate('view-lesson-login');
   };
 
+  const checkCrossLevelBlocked = useCallback(
+    (stdId: string, stdName: string, targetLevel: CourseLevel, rosterList: RosterStudentEntry[]): boolean => {
+      const rosterMatch = findRosterLevelMatch(stdId, rosterList);
+      if (!rosterMatch) return false;
+      const latestTerm = rosterMatch.primary.term;
+      const latestEntries = rosterMatch.entries.filter((e) => e.term === latestTerm);
+      if (latestEntries.some((e) => e.level === targetLevel)) return false;
+
+      const actualLvlLabel =
+        rosterMatch.primary.level === 'm-ton'
+          ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
+          : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
+      const triedLvlLabel =
+        targetLevel === 'm-ton'
+          ? 'มัธยมศึกษาตอนต้น (ม.ต้น)'
+          : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)';
+
+      showNotice(
+        `ไม่อนุญาตให้เข้าเรียนข้ามระดับชั้นครับ!\n\nรหัสนักศึกษา ${stdId} (${rosterMatch.primary.stdName || stdName})\nมีรายชื่ออยู่ในระดับ "${actualLvlLabel}" (ภาคเรียน ${latestTerm})\nไม่สามารถเข้าเรียนหรือส่งงานของ "${triedLvlLabel}" ได้\n\nกรุณากลับไปเลือกเข้าเรียนในระดับ "${actualLvlLabel}" เท่านั้นครับ`,
+        'ล็อคระดับชั้น — ห้ามทำข้ามระดับ'
+      );
+      return true;
+    },
+    [findRosterLevelMatch, showNotice]
+  );
+
   const startLearningLesson = async () => {
     if (!currentLesson) return;
     const idCheck = validateStudentId(lessonStdId);
@@ -669,26 +719,46 @@ export default function App() {
     }
 
     const id = idCheck.clean;
-    setCurrentStudent({ id, name });
-    setMatchingCompleted(false);
     const normId = normalizeStdId(id);
 
     let currentRecords = records;
+    let currentRoster = roster;
+    let didCloudSync = false;
+
     let existing = currentRecords.find(
       (r) => normalizeStdId(r.stdId || r.stdid) === normId && String(r.lessonId || '').trim() === currentLesson.id
     );
 
-    if (!existing) {
+    if (!existing || currentRoster.length === 0) {
       setLessonStartBusy(true);
       const res = await syncFromCloud(false);
       setLessonStartBusy(false);
+      didCloudSync = true;
       if (res) {
         currentRecords = res.records;
+        currentRoster = res.roster;
       }
       existing = currentRecords.find(
         (r) => normalizeStdId(r.stdId || r.stdid) === normId && String(r.lessonId || '').trim() === currentLesson.id
       );
     }
+
+    if (!findRosterLevelMatch(id, currentRoster) && !didCloudSync) {
+      setLessonStartBusy(true);
+      const res = await syncFromCloud(false);
+      setLessonStartBusy(false);
+      if (res) {
+        currentRecords = res.records;
+        currentRoster = res.roster;
+      }
+    }
+
+    if (checkCrossLevelBlocked(id, name, currentLevel, currentRoster)) {
+      return;
+    }
+
+    setCurrentStudent({ id, name });
+    setMatchingCompleted(false);
 
     const existingTermAtt = getTermAttendanceScore(id, currentRecords);
     if (!existing) {
@@ -815,23 +885,15 @@ export default function App() {
       setSequenceBank(shuffleList(sequenceTargetSteps));
       setSequencePlacedIds([]);
       setSequenceWrongSlotIndices([]);
-      setMatchingFeedback({
-        type: 'info',
-        text: 'ล้างช่องและสลับการ์ดใหม่แล้ว เริ่มเรียงลำดับได้เลยครับ',
-      });
+      setMatchingFeedback({ type: 'info', text: 'ล้างช่องและสลับการ์ดใหม่แล้ว เริ่มเรียงลำดับได้เลยครับ' });
       return;
     }
-
     if (mode === 'category') {
       setCategoryQueue((prev) => shuffleList(prev));
       setCategoryCardStatus('idle');
-      setMatchingFeedback({
-        type: 'info',
-        text: 'สลับลำดับการ์ดที่เหลือเรียบร้อยแล้ว ลุยต่อได้เลยครับ',
-      });
+      setMatchingFeedback({ type: 'info', text: 'สลับลำดับการ์ดที่เหลือเรียบร้อยแล้ว ลุยต่อได้เลยครับ' });
       return;
     }
-
     if (mode === 'flip') {
       const deck: FlipCardItem[] = [];
       matchingPairs.forEach((p) => {
@@ -843,10 +905,7 @@ export default function App() {
       setFlipMismatchUids([]);
       setMatchedPairIds([]);
       setMatchingMistakes(0);
-      setMatchingFeedback({
-        type: 'info',
-        text: 'สลับการ์ดคว่ำหน้าใหม่ทั้งหมดแล้ว เริ่มเปิดการ์ดได้เลยครับ',
-      });
+      setMatchingFeedback({ type: 'info', text: 'สลับการ์ดคว่ำหน้าใหม่ทั้งหมดแล้ว เริ่มเปิดการ์ดได้เลยครับ' });
       return;
     }
 
@@ -854,10 +913,7 @@ export default function App() {
     setMatchingRightOrder(shuffleList(matchingPairs));
     setSelectedLeftId(null);
     setSelectedRightId(null);
-    setMatchingFeedback({
-      type: 'info',
-      text: 'สลับตำแหน่งการ์ดใหม่แล้ว เลือกจับคู่ต่อได้เลยครับ',
-    });
+    setMatchingFeedback({ type: 'info', text: 'สลับตำแหน่งการ์ดใหม่แล้ว เลือกจับคู่ต่อได้เลยครับ' });
   };
 
   const checkMatchAttempt = (leftId: string, rightId: string) => {
@@ -885,10 +941,7 @@ export default function App() {
       setMatchingMistakes((m) => m + 1);
       setMatchingLockedAnim(true);
       setMismatchPair({ left: leftId, right: rightId });
-      setMatchingFeedback({
-        type: 'error',
-        text: 'ยังไม่ตรงกัน ลองอ่านทบทวนและจับคู่อีกครั้งนะครับ',
-      });
+      setMatchingFeedback({ type: 'error', text: 'ยังไม่ตรงกัน ลองอ่านทบทวนและจับคู่อีกครั้งนะครับ' });
       window.setTimeout(() => {
         setSelectedLeftId(null);
         setSelectedRightId(null);
@@ -932,7 +985,6 @@ export default function App() {
     if (flippedCardUids.length === 1) {
       const firstCard = flipDeck.find((c) => c.uid === flippedCardUids[0]);
       if (!firstCard) return;
-
       setFlippedCardUids([firstCard.uid, uid]);
       setMatchingLockedAnim(true);
 
@@ -963,10 +1015,7 @@ export default function App() {
         playGameTone('wrong');
         setMatchingMistakes((m) => m + 1);
         setFlipMismatchUids([firstCard.uid, uid]);
-        setMatchingFeedback({
-          type: 'error',
-          text: 'ยังไม่ตรงคู่กัน จำตำแหน่งการ์ดไว้แล้วลองเปิดใหม่อีกครั้งนะครับ',
-        });
+        setMatchingFeedback({ type: 'error', text: 'ยังไม่ตรงคู่กัน จำตำแหน่งการ์ดไว้แล้วลองเปิดใหม่อีกครั้งนะครับ' });
         window.setTimeout(() => {
           setFlippedCardUids([]);
           setFlipMismatchUids([]);
@@ -976,7 +1025,6 @@ export default function App() {
     }
   };
 
-  // Handlers สำหรับเกมที่ 3: เรียงลำดับขั้นตอน (Sequence)
   const onPickSequenceBankCard = (stepId: string) => {
     if (matchingCompleted || matchingLockedAnim || sequencePlacedIds.includes(stepId)) return;
     playGameTone('flip');
@@ -995,9 +1043,7 @@ export default function App() {
     if (matchingCompleted || sequencePlacedIds.length < sequenceTargetSteps.length) return;
     const wrongIndices: number[] = [];
     sequenceTargetSteps.forEach((step, idx) => {
-      if (sequencePlacedIds[idx] !== step.id) {
-        wrongIndices.push(idx);
-      }
+      if (sequencePlacedIds[idx] !== step.id) wrongIndices.push(idx);
     });
 
     if (wrongIndices.length === 0) {
@@ -1020,7 +1066,6 @@ export default function App() {
     }
   };
 
-  // Handler สำหรับเกมที่ 4: แยกหมวดหมู่ไว (Category Sort)
   const onPickCategoryBucket = (catIdx: number) => {
     if (matchingLockedAnim || matchingCompleted || categoryQueue.length === 0) return;
     const currentCard = categoryQueue[0];
@@ -1121,6 +1166,8 @@ export default function App() {
 
   const saveAssignmentAndNext = async () => {
     if (!currentLesson || !currentStudent) return;
+    if (checkCrossLevelBlocked(currentStudent.id, currentStudent.name, currentLevel, roster)) return;
+
     const tasks = currentLesson.assignmentTasks || ['ให้นักศึกษาสรุปสิ่งที่ได้เรียนรู้'];
     for (let i = 0; i < tasks.length; i++) {
       if (!String(assignAnswers[i] || '').trim()) {
@@ -1178,9 +1225,7 @@ export default function App() {
 
     setRecords(updated);
     saveCachedRecords(updated);
-    if (targetRec) {
-      await syncToCloud(targetRec);
-    }
+    if (targetRec) await syncToCloud(targetRec);
     setAssignSaveBusy(false);
 
     const attempts = targetRec ? Number((targetRec as StudentRecord).quizAttempts) || 0 : 0;
@@ -1202,6 +1247,8 @@ export default function App() {
 
   const submitQuiz = async () => {
     if (!currentLesson || !currentStudent) return;
+    if (checkCrossLevelBlocked(currentStudent.id, currentStudent.name, currentLevel, roster)) return;
+
     const questions = currentLesson.questions || [];
     for (let i = 0; i < questions.length; i++) {
       if (quizSelected[i] === undefined) {
@@ -1236,9 +1283,7 @@ export default function App() {
 
     setRecords(updatedList);
     saveCachedRecords(updatedList);
-    if (updatedRec) {
-      await syncToCloud(updatedRec);
-    }
+    if (updatedRec) await syncToCloud(updatedRec);
     setQuizSubmitBusy(false);
 
     const bestShown = updatedRec ? (updatedRec as StudentRecord).bestQuizScore : score;
@@ -1324,10 +1369,7 @@ export default function App() {
         totalQuiz += Number(r.bestQuizScore) || 0;
         totalAssign += Number(getRecordAssignmentScore(r)) || 0;
       });
-      return {
-        ...c,
-        ...calculateSubjectSummary(c.totalSessions, totalQuiz, totalAssign),
-      };
+      return { ...c, ...calculateSubjectSummary(c.totalSessions, totalQuiz, totalAssign) };
     });
   }, [studentResultData, courses]);
 
@@ -1357,20 +1399,14 @@ export default function App() {
   );
 
   const teacherFilterSessions = useMemo(() => {
-    if (filterLevel === 'all') {
-      return [...(courses['m-ton'] || []), ...(courses['m-ปลาย'] || [])];
-    }
+    if (filterLevel === 'all') return [...(courses['m-ton'] || []), ...(courses['m-ปลาย'] || [])];
     return courses[filterLevel as CourseLevel] || [];
   }, [filterLevel, courses]);
 
   const filteredTeacherRecords = useMemo(() => {
     let list = validRecords;
-    if (filterLevel !== 'all') {
-      list = list.filter((r) => (r.level || '') === filterLevel);
-    }
-    if (filterSession !== 'all') {
-      list = list.filter((r) => (r.lessonId || '') === filterSession);
-    }
+    if (filterLevel !== 'all') list = list.filter((r) => (r.level || '') === filterLevel);
+    if (filterSession !== 'all') list = list.filter((r) => (r.lessonId || '') === filterSession);
     if (filterStatus === 'ungraded') {
       list = list.filter((r) => hasStudentSubmittedAssignment(r) && getRecordAssignmentScore(r) === null);
     } else if (filterStatus === 'graded') {
@@ -1461,48 +1497,17 @@ export default function App() {
     return primary;
   };
 
-  const openEditStudentModal = (rec: StudentRecord) => {
-    const rawId = String(rec.stdId || rec.stdid || '').trim();
-    const rawName = String(rec.stdName || rec.stdname || '').trim();
-    setEditStdRecord(rec);
-    setEditStdIdInput(sanitizeStudentIdInput(rawId));
-    setEditStdNameInput(rawName);
-    setEditStdAllSessions(true);
-  };
-
-  const saveMigratedStudentRecords = async () => {
-    if (!editStdRecord) return;
-    const idCheck = validateStudentId(editStdIdInput);
-    if (!idCheck.valid) {
-      showNotice(idCheck.error, 'รหัสนักศึกษาใหม่ไม่ถูกต้อง');
-      return;
-    }
-    const cleanNewName = editStdNameInput.trim();
-    if (!cleanNewName) {
-      showNotice('กรุณากรอกชื่อ-นามสกุลนักศึกษา');
-      return;
-    }
-
-    const oldRawId = String(editStdRecord.stdId || editStdRecord.stdid || '').trim();
+  const migrateStudentRecordsHelper = async (
+    oldRawId: string,
+    newStdId: string,
+    cleanNewName: string,
+    targetRecords: StudentRecord[]
+  ): Promise<number> => {
+    if (targetRecords.length === 0) return 0;
     const oldNormId = normalizeStdId(oldRawId) || oldRawId;
-    const newStdId = idCheck.clean;
     const newNormId = normalizeStdId(newStdId) || newStdId;
-    const isSameNormId = newNormId === oldNormId;
 
-    const targetRecords =
-      editStdAllSessions && oldNormId
-        ? records.filter((r) => {
-            const rRaw = String(r.stdId || r.stdid || '').trim();
-            const rNorm = normalizeStdId(rRaw) || rRaw;
-            return rNorm === oldNormId;
-          })
-        : [editStdRecord];
-
-    if (targetRecords.length === 0) return;
-
-    setEditStdBusy(true);
-
-    if (isSameNormId) {
+    if (newNormId === oldNormId) {
       const targetKeySet = new Set(targetRecords.map((t) => getRecordTrashKey(t)));
       const updatedList: StudentRecord[] = [];
       const nextRecords = records.map((r) => {
@@ -1513,20 +1518,10 @@ export default function App() {
         }
         return r;
       });
-
       setRecords(nextRecords);
       saveCachedRecords(nextRecords);
-      for (const upd of updatedList) {
-        await syncToCloud(upd);
-      }
-
-      setEditStdBusy(false);
-      setEditStdRecord(null);
-      showNotice(
-        `อัปเดตข้อมูล ${updatedList.length} รายการ เป็น "${newStdId} (${cleanNewName})" เรียบร้อยแล้ว`,
-        'แก้ไขข้อมูลสำเร็จ'
-      );
-      return;
+      for (const upd of updatedList) await syncToCloud(upd);
+      return updatedList.length;
     }
 
     const oldKeySet = new Set(targetRecords.map((t) => getRecordTrashKey(t)));
@@ -1542,9 +1537,7 @@ export default function App() {
       );
       const existingTarget = existingTargetIdx >= 0 ? workingRecords[existingTargetIdx] : null;
 
-      const oldBestQuiz = Number(oldRec.bestQuizScore) || 0;
-      const targetBestQuiz = Number(existingTarget?.bestQuizScore) || 0;
-      const bestQuizScore = Math.max(oldBestQuiz, targetBestQuiz);
+      const bestQuizScore = Math.max(Number(oldRec.bestQuizScore) || 0, Number(existingTarget?.bestQuizScore) || 0);
       const quizAttempts = Math.max(Number(oldRec.quizAttempts) || 0, Number(existingTarget?.quizAttempts) || 0);
       const quizPassed =
         bestQuizScore >= 6 ||
@@ -1593,11 +1586,8 @@ export default function App() {
       };
 
       migratedToSave.push(mergedRec);
-      if (existingTargetIdx >= 0) {
-        workingRecords[existingTargetIdx] = mergedRec;
-      } else {
-        workingRecords.push(mergedRec);
-      }
+      if (existingTargetIdx >= 0) workingRecords[existingTargetIdx] = mergedRec;
+      else workingRecords.push(mergedRec);
     }
 
     workingRecords = workingRecords.filter((r) => !oldKeySet.has(getRecordTrashKey(r)));
@@ -1609,9 +1599,7 @@ export default function App() {
       );
     }
 
-    for (const rec of migratedToSave) {
-      await syncToCloud(rec);
-    }
+    for (const rec of migratedToSave) await syncToCloud(rec);
     if (existingOldTermAtt !== null) {
       await syncToCloud({
         stdId: newStdId,
@@ -1654,13 +1642,60 @@ export default function App() {
     for (const entry of backupEntries) {
       await syncTrashStateToCloud(nextTrash, { type: 'move', target: entry });
     }
+    return targetRecords.length;
+  };
 
+  const openEditStudentModal = (rec: StudentRecord) => {
+    const rawId = String(rec.stdId || rec.stdid || '').trim();
+    const rawName = String(rec.stdName || rec.stdname || '').trim();
+    setEditStdRecord(rec);
+    setEditStdIdInput(sanitizeStudentIdInput(rawId));
+    setEditStdNameInput(rawName);
+    setEditStdAllSessions(true);
+  };
+
+  const saveMigratedStudentRecords = async () => {
+    if (!editStdRecord) return;
+    const idCheck = validateStudentId(editStdIdInput);
+    if (!idCheck.valid) {
+      showNotice(idCheck.error, 'รหัสนักศึกษาใหม่ไม่ถูกต้อง');
+      return;
+    }
+    const cleanNewName = editStdNameInput.trim();
+    if (!cleanNewName) {
+      showNotice('กรุณากรอกชื่อ-นามสกุลนักศึกษา');
+      return;
+    }
+
+    const oldRawId = String(editStdRecord.stdId || editStdRecord.stdid || '').trim();
+    const oldNormId = normalizeStdId(oldRawId) || oldRawId;
+    const targetRecords =
+      editStdAllSessions && oldNormId
+        ? records.filter((r) => (normalizeStdId(r.stdId || r.stdid) || String(r.stdId || r.stdid || '').trim()) === oldNormId)
+        : [editStdRecord];
+
+    setEditStdBusy(true);
+    const count = await migrateStudentRecordsHelper(oldRawId, idCheck.clean, cleanNewName, targetRecords);
     setEditStdBusy(false);
     setEditStdRecord(null);
     showNotice(
-      `ย้ายข้อมูล ${targetRecords.length} รายการ จากรหัส "${oldRawId}" ไปเป็น "${newStdId} (${cleanNewName})" เรียบร้อยแล้ว!\nคะแนนสอบ ใบงาน และผลการตรวจทั้งหมดถูกย้ายตามไปด้วยครบถ้วน (ข้อมูลเดิมสำรองไว้ในถังขยะ)`,
-      'ย้ายรหัสสำเร็จ'
+      `ย้าย/อัปเดตข้อมูล ${count} รายการ จากรหัส "${oldRawId}" ไปเป็น "${idCheck.clean} (${cleanNewName})" เรียบร้อยแล้ว!`,
+      'บันทึกสำเร็จ'
     );
+  };
+
+  const handleMergeWrongIdFromRoster = async (
+    wrongStdId: string,
+    correctStdId: string,
+    correctStdName: string
+  ): Promise<number> => {
+    const wrongNorm = normalizeStdId(wrongStdId) || wrongStdId.trim();
+    const targetRecords = records.filter((r) => {
+      const rRaw = String(r.stdId || r.stdid || '').trim();
+      const rNorm = normalizeStdId(rRaw) || rRaw;
+      return rNorm === wrongNorm;
+    });
+    return migrateStudentRecordsHelper(wrongStdId, correctStdId, correctStdName, targetRecords);
   };
 
   const findLessonById = useCallback(
@@ -1788,11 +1823,7 @@ export default function App() {
       const k = getRecordTrashKey(r);
       const hit = suggestionByKey.get(k);
       if (hit) {
-        const updated: StudentRecord = {
-          ...r,
-          assignmentScore: hit.ai.score,
-          teacherFeedback: hit.ai.feedback,
-        };
+        const updated: StudentRecord = { ...r, assignmentScore: hit.ai.score, teacherFeedback: hit.ai.feedback };
         toSync.push(updated);
         return updated;
       }
@@ -1838,9 +1869,7 @@ export default function App() {
     for (let i = 0; i < eligible.length; i++) {
       const rec = eligible[i];
       const key = getRecordTrashKey(rec);
-      setSelectedAiProgress(
-        `กำลังให้ AI วิเคราะห์งานที่ ${i + 1} / ${eligible.length} (${rec.stdName || rec.stdId})...`
-      );
+      setSelectedAiProgress(`กำลังให้ AI วิเคราะห์งานที่ ${i + 1} / ${eligible.length} (${rec.stdName || rec.stdId})...`);
       const lesson = findLessonById(rec.lessonId || rec.lessonid);
       if (!lesson) continue;
       const ai = await evaluateAssignmentWithAi(lesson, rec);
@@ -1870,9 +1899,7 @@ export default function App() {
     for (const item of toApply) {
       const num = Number(item.newScore);
       if (item.newScore === '' || isNaN(num) || num < 0 || num > 10) {
-        showNotice(
-          `คะแนนของ ${item.record.stdName || item.record.stdId} ไม่ถูกต้อง (ต้องอยู่ระหว่าง 0 ถึง 10)`
-        );
+        showNotice(`คะแนนของ ${item.record.stdName || item.record.stdId} ไม่ถูกต้อง (ต้องอยู่ระหว่าง 0 ถึง 10)`);
         return;
       }
     }
@@ -1885,11 +1912,7 @@ export default function App() {
       const k = getRecordTrashKey(r);
       const hit = applyMap.get(k);
       if (hit) {
-        const updated: StudentRecord = {
-          ...r,
-          assignmentScore: Number(hit.newScore),
-          teacherFeedback: hit.feedback.trim(),
-        };
+        const updated: StudentRecord = { ...r, assignmentScore: Number(hit.newScore), teacherFeedback: hit.feedback.trim() };
         syncedRecords.push(updated);
         return updated;
       }
@@ -1900,9 +1923,7 @@ export default function App() {
     saveCachedRecords(nextRecords);
 
     for (let i = 0; i < syncedRecords.length; i++) {
-      setSelectedAiProgress(
-        `กำลังบันทึกลง Google Sheets (${i + 1}/${syncedRecords.length})...`
-      );
+      setSelectedAiProgress(`กำลังบันทึกลง Google Sheets (${i + 1}/${syncedRecords.length})...`);
       await syncToCloud(syncedRecords[i]);
     }
 
@@ -1911,10 +1932,7 @@ export default function App() {
     setSelectedAiModalOpen(false);
     setSelectedAiItems([]);
     setSelectedTrashKeys([]);
-    showNotice(
-      `บันทึกคะแนนที่ AI ตรวจใหม่เรียบร้อยทั้งหมด ${syncedRecords.length} รายการลง Google Sheets แล้ว!`,
-      'บันทึกสำเร็จ'
-    );
+    showNotice(`บันทึกคะแนนที่ AI ตรวจใหม่เรียบร้อยทั้งหมด ${syncedRecords.length} รายการลง Google Sheets แล้ว!`, 'บันทึกสำเร็จ');
   };
 
   const uniqueStudentsList = useMemo(() => {
@@ -1924,11 +1942,8 @@ export default function App() {
       const sName = String(r.stdName || r.stdname || '').trim();
       if (!sId || sId.startsWith('__')) return;
       const key = normalizeStdId(sId) || sId;
-      if (!map[key]) {
-        map[key] = { stdId: sId, stdName: sName };
-      } else if (!map[key].stdName && sName) {
-        map[key].stdName = sName;
-      }
+      if (!map[key]) map[key] = { stdId: sId, stdName: sName };
+      else if (!map[key].stdName && sName) map[key].stdName = sName;
     });
 
     const termStore = getTermAttendanceStore();
@@ -1937,11 +1952,8 @@ export default function App() {
       const sName = String(entry.stdName || '').trim();
       if (!sId || sId.startsWith('__')) return;
       const key = normalizeStdId(sId) || sId;
-      if (!map[key]) {
-        map[key] = { stdId: sId, stdName: sName };
-      } else if (!map[key].stdName && sName) {
-        map[key].stdName = sName;
-      }
+      if (!map[key]) map[key] = { stdId: sId, stdName: sName };
+      else if (!map[key].stdName && sName) map[key].stdName = sName;
     });
 
     return Object.values(map).sort((a, b) => a.stdId.localeCompare(b.stdId));
@@ -1955,9 +1967,7 @@ export default function App() {
     setAttSavedEntries(Object.values(getTermAttendanceStore()));
     setAttModalOpen(true);
     const res = await syncFromCloud(false);
-    if (res) {
-      setAttSavedEntries(Object.values(getTermAttendanceStore()));
-    }
+    if (res) setAttSavedEntries(Object.values(getTermAttendanceStore()));
   };
 
   const saveAttendanceScore = async () => {
@@ -1994,11 +2004,9 @@ export default function App() {
 
     setRecords(nextRecords);
     saveCachedRecords(nextRecords);
-    for (const rec of matchingRecs) {
-      await syncToCloud(rec);
-    }
+    for (const rec of matchingRecs) await syncToCloud(rec);
 
-    const cloudMeta: StudentRecord = {
+    await syncToCloud({
       stdId,
       stdName,
       level: (matchingRecs[0] && matchingRecs[0].level) || 'm-ton',
@@ -2014,8 +2022,7 @@ export default function App() {
       assignmentScore: numericScore,
       teacherFeedback: 'TERM_ATTENDANCE:' + numericScore,
       termAttendanceScore: numericScore,
-    };
-    await syncToCloud(cloudMeta);
+    });
 
     setAttSavedEntries(Object.values(getTermAttendanceStore()));
     setAttBusy(false);
@@ -2165,9 +2172,7 @@ export default function App() {
     const list = courses[currentLevel] || [];
     const grouped: Record<string, { code: string; title: string; sessions: Lesson[] }> = {};
     list.forEach((item) => {
-      if (!grouped[item.code]) {
-        grouped[item.code] = { code: item.code, title: item.title, sessions: [] };
-      }
+      if (!grouped[item.code]) grouped[item.code] = { code: item.code, title: item.title, sessions: [] };
       grouped[item.code].sessions.push(item);
     });
     return Object.values(grouped);
@@ -2186,58 +2191,19 @@ export default function App() {
       {!bootResolved && !teacherBypass && (
         <div id="maint-boot-loader">
           <div className="card" style={{ maxWidth: '400px', width: '100%', textAlign: 'center', padding: '30px 22px' }}>
-            <div
-              style={{
-                width: '58px',
-                height: '58px',
-                borderRadius: '16px',
-                background: 'var(--pastel-purple-light)',
-                color: 'var(--pastel-purple)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 14px',
-                fontSize: '1.5rem',
-              }}
-            >
+            <div style={{ width: '58px', height: '58px', borderRadius: '16px', background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: '1.5rem' }}>
               <i className="fa-solid fa-arrows-rotate fa-spin"></i>
             </div>
             <h2 style={{ color: 'var(--text-dark)', fontSize: '1.15rem', marginBottom: '6px' }}>กำลังตรวจสอบสถานะระบบ</h2>
-            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
-              กรุณารอสักครู่ ระบบกำลังเชื่อมต่อข้อมูลล่าสุดจากฐานข้อมูลกลาง...
-            </p>
+            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>กรุณารอสักครู่ ระบบกำลังเชื่อมต่อข้อมูลล่าสุดจากฐานข้อมูลกลาง...</p>
           </div>
         </div>
       )}
 
       {bootResolved && isLockedScreen && (
         <div id="maintenance-overlay">
-          <div
-            className="card"
-            style={{
-              maxWidth: '470px',
-              width: '100%',
-              textAlign: 'center',
-              padding: '30px 24px',
-              border: '1.5px solid #EADFF5',
-              background: '#FFFDF9',
-            }}
-          >
-            <div
-              style={{
-                width: '68px',
-                height: '68px',
-                borderRadius: '20px',
-                background: 'var(--danger-bg)',
-                color: 'var(--danger)',
-                border: '1px solid #F5CBD6',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px',
-                fontSize: '1.9rem',
-              }}
-            >
+          <div className="card" style={{ maxWidth: '470px', width: '100%', textAlign: 'center', padding: '30px 24px', border: '1.5px solid #EADFF5', background: '#FFFDF9' }}>
+            <div style={{ width: '68px', height: '68px', borderRadius: '20px', background: 'var(--danger-bg)', color: 'var(--danger)', border: '1px solid #F5CBD6', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px', fontSize: '1.9rem' }}>
               <i className="fa-solid fa-lock"></i>
             </div>
             <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--pastel-purple)', marginBottom: '6px' }}>
@@ -2248,7 +2214,6 @@ export default function App() {
               {maintenance.message ||
                 'ขณะนี้คุณครูกำลังปรับปรุงและอัปเดตข้อมูลระบบห้องเรียนออนไลน์ เพื่อป้องกันข้อมูลคลาดเคลื่อน กรุณารอสักครู่แล้วกลับมาใช้งานใหม่อีกครั้งครับ'}
             </p>
-
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
               <button
                 type="button"
@@ -2259,35 +2224,18 @@ export default function App() {
                   setMaintBusy(true);
                   const res = await syncFromCloud(false);
                   setMaintBusy(false);
-                  if (res && !res.maintenance.enabled && res.cmsSettings.kpcEnabled) {
-                    setKpcOpen(true);
-                  }
+                  if (res && !res.maintenance.enabled && res.cmsSettings.kpcEnabled) setKpcOpen(true);
                 }}
               >
                 <i className={`fa-solid fa-arrows-rotate ${maintBusy ? 'fa-spin' : ''}`}></i>{' '}
                 {maintBusy ? 'กำลังตรวจสอบ...' : 'ตรวจสอบสถานะอีกครั้ง'}
               </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ flex: 1, padding: '10px 14px', fontSize: '0.86rem' }}
-                onClick={() => setMaintPanelOpen((p) => !p)}
-              >
+              <button type="button" className="btn" style={{ flex: 1, padding: '10px 14px', fontSize: '0.86rem' }} onClick={() => setMaintPanelOpen((p) => !p)}>
                 <i className="fa-solid fa-key"></i> สำหรับคุณครู
               </button>
             </div>
-
             {maintPanelOpen && (
-              <div
-                style={{
-                  marginTop: '12px',
-                  textAlign: 'left',
-                  background: 'var(--pastel-pink-light)',
-                  padding: '14px',
-                  borderRadius: '14px',
-                  border: '1px solid #F5CBD6',
-                }}
-              >
+              <div style={{ marginTop: '12px', textAlign: 'left', background: 'var(--pastel-pink-light)', padding: '14px', borderRadius: '14px', border: '1px solid #F5CBD6' }}>
                 {!maintAuthed ? (
                   <div>
                     <label style={{ fontSize: '0.82rem', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
@@ -2303,20 +2251,11 @@ export default function App() {
                             if (maintPwd.trim() === '954803') {
                               setMaintAuthed(true);
                               setMaintPwd('');
-                            } else {
-                              showNotice('รหัสผ่านคุณครูไม่ถูกต้อง!');
-                            }
+                            } else showNotice('รหัสผ่านคุณครูไม่ถูกต้อง!');
                           }
                         }}
                         placeholder="รหัสผ่านคุณครู"
-                        style={{
-                          flex: 1,
-                          padding: '9px 12px',
-                          border: '1px solid #DFCFEA',
-                          borderRadius: '10px',
-                          outline: 'none',
-                          background: 'white',
-                        }}
+                        style={{ flex: 1, padding: '9px 12px', border: '1px solid #DFCFEA', borderRadius: '10px', outline: 'none', background: 'white' }}
                       />
                       <button
                         type="button"
@@ -2326,9 +2265,7 @@ export default function App() {
                           if (maintPwd.trim() === '954803') {
                             setMaintAuthed(true);
                             setMaintPwd('');
-                          } else {
-                            showNotice('รหัสผ่านคุณครูไม่ถูกต้อง!');
-                          }
+                          } else showNotice('รหัสผ่านคุณครูไม่ถูกต้อง!');
                         }}
                       >
                         ยืนยัน
@@ -2366,8 +2303,7 @@ export default function App() {
                         showNotice('เปิดเว็บไซต์ให้นักศึกษาเข้าใช้งานตามปกติแล้วครับ');
                       }}
                     >
-                      <i className="fa-solid fa-circle-check"></i>{' '}
-                      {maintBusy ? 'กำลังเปิดเว็บไซต์...' : 'เปิดเว็บไซต์ให้นักศึกษาเข้าใช้งานทันที'}
+                      <i className="fa-solid fa-circle-check"></i> {maintBusy ? 'กำลังเปิดเว็บไซต์...' : 'เปิดเว็บไซต์ให้นักศึกษาเข้าใช้งานทันที'}
                     </button>
                   </div>
                 )}
@@ -2406,58 +2342,35 @@ export default function App() {
                 </span>
                 <span>ศรช. ออนไลน์ 2/2569</span>
               </div>
-
               <nav className="header-nav">
-                <button
-                  type="button"
-                  className={`nav-link-btn ${view === 'view-home' ? 'active' : ''}`}
-                  onClick={() => navigate('view-home')}
-                >
+                <button type="button" className={`nav-link-btn ${view === 'view-home' ? 'active' : ''}`} onClick={() => navigate('view-home')}>
                   หน้าแรก
                 </button>
                 <button
                   type="button"
-                  className={`nav-link-btn ${
-                    view === 'view-student-login' || view === 'view-student-result' ? 'active' : ''
-                  }`}
+                  className={`nav-link-btn ${view === 'view-student-login' || view === 'view-student-result' ? 'active' : ''}`}
                   onClick={() => navigate('view-student-login')}
                 >
                   ตรวจสอบคะแนน
                 </button>
               </nav>
-
               <div className="header-btns">
-                <button
-                  type="button"
-                  className="btn-header-mobile-score"
-                  onClick={() => navigate('view-student-login')}
-                >
+                <button type="button" className="btn-header-mobile-score" onClick={() => navigate('view-student-login')}>
                   ดูคะแนน
                 </button>
-                <button
-                  type="button"
-                  className="btn-header-teacher"
-                  onClick={() => navigate('view-teacher-login')}
-                >
+                <button type="button" className="btn-header-teacher" onClick={() => navigate('view-teacher-login')}>
                   <i className="fa-solid fa-shield-halved"></i>
                   <span>ระบบคุณครู</span>
                 </button>
               </div>
             </div>
-
             <div className="mobile-quick-nav">
-              <button
-                type="button"
-                className={`mobile-nav-chip ${view === 'view-home' ? 'active' : ''}`}
-                onClick={() => navigate('view-home')}
-              >
+              <button type="button" className={`mobile-nav-chip ${view === 'view-home' ? 'active' : ''}`} onClick={() => navigate('view-home')}>
                 <i className="fa-solid fa-house"></i> หน้าแรก
               </button>
               <button
                 type="button"
-                className={`mobile-nav-chip ${
-                  view === 'view-student-login' || view === 'view-student-result' ? 'active' : ''
-                }`}
+                className={`mobile-nav-chip ${view === 'view-student-login' || view === 'view-student-result' ? 'active' : ''}`}
                 onClick={() => navigate('view-student-login')}
               >
                 <i className="fa-solid fa-award"></i> ดูผลคะแนน
@@ -2481,20 +2394,13 @@ export default function App() {
                       </p>
                     </div>
                   </div>
-
                   <div className="gemini-hero-visual">
                     {!coverFailed ? (
                       <div className="gemini-hero-img-box">
-                        <SmartImage
-                          src={cmsSettings.coverImageUrl || 'images/cover.png'}
-                          alt="ภาพปกห้องเรียนออนไลน์ ศูนย์การเรียนชุมชน"
-                          onAllFailed={() => setCoverFailed(true)}
-                        />
+                        <SmartImage src={cmsSettings.coverImageUrl || 'images/cover.png'} alt="ภาพปกห้องเรียนออนไลน์ ศูนย์การเรียนชุมชน" onAllFailed={() => setCoverFailed(true)} />
                         <div className="gemini-hero-img-overlay">
                           <p style={{ fontSize: '0.78rem', color: '#FCE7F3', fontWeight: 500 }}>ยินดีต้อนรับนักศึกษา ศรช.</p>
-                          <p style={{ marginTop: '2px', fontFamily: 'Prompt, sans-serif', fontSize: '1.15rem', fontWeight: 600 }}>
-                            เรียนรู้ได้ทุกที่ ทุกเวลา
-                          </p>
+                          <p style={{ marginTop: '2px', fontFamily: 'Prompt, sans-serif', fontSize: '1.15rem', fontWeight: 600 }}>เรียนรู้ได้ทุกที่ ทุกเวลา</p>
                         </div>
                       </div>
                     ) : (
@@ -2521,23 +2427,14 @@ export default function App() {
                     <i className="fa-solid fa-bullhorn" style={{ color: '#B95D78', fontSize: '1.1rem' }}></i>
                     <h2 style={{ fontSize: '1.12rem', color: 'var(--text-dark)', fontWeight: 600 }}>กระดานข่าวประชาสัมพันธ์</h2>
                   </div>
-
                   <div className="news-board-grid">
                     <div>
                       {!newsImgFailed ? (
                         <div
                           className="news-board-img-wrap"
-                          onClick={() =>
-                            setLightboxSrc(
-                              resolveFallbackImageUrl(cmsSettings.newsImageUrl) || cmsSettings.newsImageUrl || 'images/news.png'
-                            )
-                          }
+                          onClick={() => setLightboxSrc(resolveFallbackImageUrl(cmsSettings.newsImageUrl) || cmsSettings.newsImageUrl || 'images/news.png')}
                         >
-                          <SmartImage
-                            src={cmsSettings.newsImageUrl || 'images/news.png'}
-                            alt="ภาพกระดานข่าวประชาสัมพันธ์"
-                            onAllFailed={() => setNewsImgFailed(true)}
-                          />
+                          <SmartImage src={cmsSettings.newsImageUrl || 'images/news.png'} alt="ภาพกระดานข่าวประชาสัมพันธ์" onAllFailed={() => setNewsImgFailed(true)} />
                           <div className="news-zoom-hint">
                             <i className="fa-solid fa-magnifying-glass-plus"></i> แตะดูภาพใหญ่
                           </div>
@@ -2545,14 +2442,11 @@ export default function App() {
                       ) : (
                         <div className="news-board-fallback">
                           <i className="fa-solid fa-bullhorn" style={{ fontSize: '1.8rem', color: '#B95D78', marginBottom: '8px' }}></i>
-                          <p style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-dark)' }}>
-                            ประชาสัมพันธ์ภาคเรียนที่ 2/2569
-                          </p>
+                          <p style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-dark)' }}>ประชาสัมพันธ์ภาคเรียนที่ 2/2569</p>
                           <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>ศูนย์การเรียนชุมชน</p>
                         </div>
                       )}
                     </div>
-
                     <div>
                       <h3 style={{ fontSize: '1.02rem', fontWeight: 600, color: 'var(--text-dark)' }}>
                         {cmsSettings.newsHeading || DEFAULT_CMS_SETTINGS.newsHeading}
@@ -2566,10 +2460,9 @@ export default function App() {
                   <div className="gemini-section-head">
                     <div>
                       <h2>เลือกระดับชั้นเพื่อเข้าเรียน</h2>
-                      <p>เลือกหมวดระดับชั้นของนักศึกษาเพื่อดูรายวิชาและครั้งที่เปิดสอน</p>
+                      <p>เลือกหมวดระดับชั้นของนักศึกษาเพื่อดูรายวิชาและครั้งที่เปิดสอน (ล็อคเข้าเรียนตามระดับชั้นในรายชื่อ)</p>
                     </div>
                   </div>
-
                   <div className="level-selection">
                     <button type="button" className="btn-level-card" onClick={() => openLevel('m-ton')}>
                       <div className="btn-level-icon pink">
@@ -2583,9 +2476,7 @@ export default function App() {
                         <p style={{ marginTop: '4px', fontSize: '0.88rem', color: 'var(--text-body)' }}>
                           {mTonCoursesCount} รายวิชาหลัก · รวมทั้งหมด {mTonSessionsCount} ครั้ง
                         </p>
-                        <p style={{ marginTop: '6px', fontSize: '0.76rem', color: '#8A7B99' }}>
-                          การค้าขายออนไลน์ · สังคมศึกษาฯ · ภาษาอังกฤษ
-                        </p>
+                        <p style={{ marginTop: '6px', fontSize: '0.76rem', color: '#8A7B99' }}>การค้าขายออนไลน์ · สังคมศึกษาฯ · ภาษาอังกฤษ</p>
                       </div>
                     </button>
 
@@ -2601,13 +2492,10 @@ export default function App() {
                         <p style={{ marginTop: '4px', fontSize: '0.88rem', color: 'var(--text-body)' }}>
                           {mPlaiCoursesCount} รายวิชาหลัก · รวมทั้งหมด {mPlaiSessionsCount} ครั้ง
                         </p>
-                        <p style={{ marginTop: '6px', fontSize: '0.76rem', color: '#8A7B99' }}>
-                          สังคมศึกษาฯ · คุณธรรมอาชีพบริการ · สุขภาพฯ · ภาษาอังกฤษ
-                        </p>
+                        <p style={{ marginTop: '6px', fontSize: '0.76rem', color: '#8A7B99' }}>สังคมศึกษาฯ · คุณธรรมอาชีพบริการ · สุขภาพฯ · ภาษาอังกฤษ</p>
                       </div>
                     </button>
                   </div>
-
                   <div className="inclass-strip">
                     <span style={{ fontSize: '0.84rem', color: 'var(--text-body)' }}>
                       <i className="fa-solid fa-key" style={{ color: 'var(--pastel-purple)' }}></i>{' '}
@@ -2627,16 +2515,7 @@ export default function App() {
                   <i className="fa-solid fa-arrow-left"></i> หน้าแรก
                 </span>
                 <div className="card">
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '10px',
-                      marginBottom: '16px',
-                    }}
-                  >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
                     <h2 style={{ color: 'var(--pastel-purple)', fontSize: '1.25rem', margin: 0 }}>
                       {currentLevel === 'm-ton' ? 'ระดับมัธยมศึกษาตอนต้น (ม.ต้น)' : 'ระดับมัธยมศึกษาตอนปลาย (ม.ปลาย)'}
                     </h2>
@@ -2644,7 +2523,9 @@ export default function App() {
                       <i className="fa-solid fa-chalkboard-user"></i> กรอกคะแนนในชั้นเรียน
                     </button>
                   </div>
-
+                  <div style={{ fontSize: '0.8rem', color: 'var(--pastel-purple-dark)', background: 'var(--pastel-purple-light)', border: '1px solid #C7D2FE', padding: '8px 12px', borderRadius: '10px', marginBottom: '14px' }}>
+                    <i className="fa-solid fa-lock"></i> เฉพาะนักศึกษาที่มีรายชื่ออยู่ในระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}</strong> เท่านั้น (ระบบตรวจสอบจากรายชื่อที่ครูนำเข้า ห้ามทำข้ามระดับชั้น)
+                  </div>
                   <div>
                     {groupedLevelCourses.map((course) => (
                       <div key={course.code} className="course-card">
@@ -2652,22 +2533,14 @@ export default function App() {
                           <span>
                             <i className="fa-solid fa-book-bookmark"></i> {course.title} ({course.code})
                           </span>
-                          <small style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            เรียน {course.sessions.length} ครั้ง
-                          </small>
+                          <small style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>เรียน {course.sessions.length} ครั้ง</small>
                         </div>
                         <div className="session-badge-list">
                           {course.sessions.map((s) => (
-                            <button
-                              key={s.id}
-                              type="button"
-                              className={`session-btn ${s.isLocked ? 'locked' : ''}`}
-                              onClick={() => selectLesson(s)}
-                            >
+                            <button key={s.id} type="button" className={`session-btn ${s.isLocked ? 'locked' : ''}`} onClick={() => selectLesson(s)}>
                               {s.isLocked ? (
                                 <>
-                                  <i className="fa-solid fa-lock"></i> {s.session}{' '}
-                                  <small style={{ fontSize: '0.7rem' }}>(ล็อค)</small>
+                                  <i className="fa-solid fa-lock"></i> {s.session} <small style={{ fontSize: '0.7rem' }}>(ล็อค)</small>
                                 </>
                               ) : (
                                 <>
@@ -2680,7 +2553,6 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-
                   <div className="inclass-strip">
                     <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                       <i className="fa-solid fa-chalkboard-user" style={{ color: 'var(--pastel-purple)' }}></i>{' '}
@@ -2700,34 +2572,20 @@ export default function App() {
                   <i className="fa-solid fa-arrow-left"></i> ย้อนกลับ
                 </span>
                 <div className="card" style={{ textAlign: 'center', maxWidth: '560px', margin: '0 auto' }}>
-                  <div
-                    style={{
-                      width: '54px',
-                      height: '54px',
-                      borderRadius: '16px',
-                      background: 'var(--pastel-pink-light)',
-                      color: 'var(--pastel-pink)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: '0 auto 12px',
-                      fontSize: '1.5rem',
-                    }}
-                  >
+                  <div style={{ width: '54px', height: '54px', borderRadius: '16px', background: 'var(--pastel-pink-light)', color: 'var(--pastel-pink)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', fontSize: '1.5rem' }}>
                     <i className="fa-solid fa-id-card"></i>
                   </div>
+                  <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--pastel-purple)', marginBottom: '4px' }}>
+                    {currentLevel === 'm-ton' ? 'ระดับมัธยมศึกษาตอนต้น (ม.ต้น)' : 'ระดับมัธยมศึกษาตอนปลาย (ม.ปลาย)'}
+                  </p>
                   <h2 style={{ marginBottom: '6px', fontSize: '1.15rem', color: 'var(--text-dark)' }}>
                     {currentLesson.title} ({currentLesson.code}) - {currentLesson.session}
                   </h2>
-                  <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
-                    กรอกรหัสนักศึกษาเพื่อเช็คชื่อเข้าเรียนอัตโนมัติ
-                  </p>
-
+                  <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '14px' }}>กรอกรหัสนักศึกษาเพื่อเช็คชื่อเข้าเรียนอัตโนมัติ</p>
                   <div className="std-id-warning-box">
                     <i className="fa-solid fa-triangle-exclamation" style={{ color: 'var(--warning)' }}></i>{' '}
-                    <strong>คำเตือน:</strong> รหัสนักศึกษาต้อง<strong>ขึ้นต้นด้วยเลข 6 และมี 10 หลักเท่านั้น</strong> (เช่น 69xxxxxxxx) กรอกให้ถูกต้องทุกครั้ง มิเช่นนั้นระบบจะไม่บันทึกคะแนน
+                    <strong>คำเตือน:</strong> รหัสนักศึกษาต้อง<strong>ขึ้นต้นด้วยเลข 6 และมี 10 หลักเท่านั้น</strong> (เช่น 69xxxxxxxx) และต้องเข้าเรียนตรงตามระดับชั้นของตนเองเท่านั้น
                   </div>
-
                   <div className="input-group">
                     <label>รหัสนักศึกษา (ขึ้นต้นด้วย 6 · จำนวน 10 หลัก)</label>
                     <input
@@ -2735,30 +2593,70 @@ export default function App() {
                       inputMode="numeric"
                       maxLength={10}
                       value={lessonStdId}
-                      onChange={(e) => setLessonStdId(sanitizeStudentIdInput(e.target.value))}
+                      onChange={(e) => {
+                        const clean = sanitizeStudentIdInput(e.target.value);
+                        setLessonStdId(clean);
+                        if (clean.length === 10 && !lessonStdName.trim()) {
+                          const hit = findRosterLevelMatch(clean, roster);
+                          if (hit && hit.primary.stdName && hit.entries.some((en) => en.term === hit.primary.term && en.level === currentLevel)) {
+                            setLessonStdName(hit.primary.stdName);
+                          }
+                        }
+                      }}
                       placeholder="เช่น 6912345678"
                     />
                     {renderStdIdValidationHint(lessonStdId)}
+                    {lessonRosterCheck && lessonRosterCheck.found && lessonRosterCheck.allowed && (
+                      <div style={{ marginTop: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--success-bg)', border: '1px solid #A7F3D0', color: '#065F46', fontSize: '0.82rem', fontWeight: 600 }}>
+                        <i className="fa-solid fa-circle-check"></i> พบรายชื่อในระดับ {currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'} (เทอม {lessonRosterCheck.registeredTerm}
+                        {lessonRosterCheck.registeredName ? ` · ${lessonRosterCheck.registeredName}` : ''})
+                      </div>
+                    )}
+                    {lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed && (
+                      <div className="paste-warning-alert" style={{ marginTop: '10px', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start' }}>
+                        <div>
+                          <i className="fa-solid fa-lock"></i>{' '}
+                          <strong>ล็อคระดับชั้น (ห้ามทำข้ามระดับ):</strong> รหัสนักศึกษานี้อยู่ในรายชื่อระดับ{' '}
+                          <strong>{lessonRosterCheck.registeredLevel === 'm-ton' ? 'มัธยมศึกษาตอนต้น (ม.ต้น)' : 'มัธยมศึกษาตอนปลาย (ม.ปลาย)'}</strong>{' '}
+                          (เทอม {lessonRosterCheck.registeredTerm}) จึงไม่สามารถเข้าเรียนระดับ <strong>{currentLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'}</strong> ได้ครับ
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ background: '#BE123C' }}
+                          onClick={() => {
+                            setCurrentLevel(lessonRosterCheck.registeredLevel);
+                            if (lessonRosterCheck.registeredName && !lessonStdName.trim()) setLessonStdName(lessonRosterCheck.registeredName);
+                            navigate('view-lessons');
+                          }}
+                        >
+                          <i className="fa-solid fa-arrow-right"></i> ย้ายไปหน้าวิชา {lessonRosterCheck.registeredLevel === 'm-ton' ? 'ม.ต้น' : 'ม.ปลาย'} ทันที
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="input-group">
                     <label>ชื่อ - นามสกุล นักศึกษา</label>
-                    <input
-                      type="text"
-                      value={lessonStdName}
-                      onChange={(e) => setLessonStdName(e.target.value)}
-                      placeholder="ชื่อ นามสกุล จริง"
-                    />
+                    <input type="text" value={lessonStdName} onChange={(e) => setLessonStdName(e.target.value)} placeholder="ชื่อ นามสกุล จริง" />
                   </div>
-                  <button type="button" className="btn" disabled={lessonStartBusy} onClick={startLearningLesson}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={lessonStartBusy || Boolean(lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed)}
+                    onClick={startLearningLesson}
+                  >
                     {lessonStartBusy ? (
                       <>
                         <i className="fa-solid fa-spinner fa-spin"></i> กำลังตรวจสอบประวัติเดิม...
+                      </>
+                    ) : lessonRosterCheck && lessonRosterCheck.found && !lessonRosterCheck.allowed ? (
+                      <>
+                        <i className="fa-solid fa-lock"></i> ถูกล็อค (กรุณาเข้าเรียนตามระดับชั้นของตนเอง)
                       </>
                     ) : (
                       'เช็คชื่อและเริ่มศึกษาเนื้อหา'
                     )}
                   </button>
-
                   <div className="inclass-strip">
                     <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', textAlign: 'left' }}>
                       <i className="fa-solid fa-chalkboard-user" style={{ color: 'var(--pastel-purple)' }}></i>{' '}
@@ -2775,20 +2673,11 @@ export default function App() {
             {view === 'view-step-read' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
-                  <div className="step-item active">
-                    <div className="step-circle">1</div>อ่านเนื้อหา
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">2</div>เกมทบทวน
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">3</div>ทำใบงาน
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">4</div>แบบทดสอบ
-                  </div>
+                  <div className="step-item active"><div className="step-circle">1</div>อ่านเนื้อหา</div>
+                  <div className="step-item"><div className="step-circle">2</div>เกมทบทวน</div>
+                  <div className="step-item"><div className="step-circle">3</div>ทำใบงาน</div>
+                  <div className="step-item"><div className="step-circle">4</div>แบบทดสอบ</div>
                 </div>
-
                 {(() => {
                   const pages = currentLesson.pages || [{ title: 'เนื้อหาบทเรียน', content: '', infographicUrl: '' }];
                   const page = pages[currentPageIndex] || pages[0];
@@ -2797,65 +2686,38 @@ export default function App() {
                     <>
                       <div className="fb-post-card">
                         <div className="fb-post-header">
-                          <div className="fb-avatar">
-                            <i className="fa-solid fa-graduation-cap"></i>
-                          </div>
+                          <div className="fb-avatar"><i className="fa-solid fa-graduation-cap"></i></div>
                           <div className="fb-meta" style={{ flex: 1 }}>
                             <h4>คุณครูผู้สอน • ศูนย์การเรียนชุมชน</h4>
                             <span>
-                              <i className="fa-solid fa-book-bookmark"></i> {currentLesson.code} • {currentLesson.session} •{' '}
-                              <i className="fa-solid fa-earth-americas"></i> สาธารณะ
+                              <i className="fa-solid fa-book-bookmark"></i> {currentLesson.code} • {currentLesson.session} • <i className="fa-solid fa-earth-americas"></i> สาธารณะ
                             </span>
                           </div>
-                          <div className="page-badge-counter">
-                            หน้า {currentPageIndex + 1} / {totalPages}
-                          </div>
+                          <div className="page-badge-counter">หน้า {currentPageIndex + 1} / {totalPages}</div>
                         </div>
-
-                        <div
-                          className="fb-content no-copy-zone"
-                          onCopy={(e) => e.preventDefault()}
-                          onContextMenu={(e) => e.preventDefault()}
-                        >
-                          <span className="fb-tags-badge">
-                            #{currentLesson.title} ({currentLesson.session})
-                          </span>
+                        <div className="fb-content no-copy-zone" onCopy={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
+                          <span className="fb-tags-badge">#{currentLesson.title} ({currentLesson.session})</span>
                           <h3 style={{ color: 'var(--pastel-purple)', fontSize: '1.08rem', marginBottom: '8px', fontWeight: 600 }}>
                             {page.title || `ตอนที่ ${currentPageIndex + 1}`}
                           </h3>
                           <div style={{ whiteSpace: 'pre-wrap', marginTop: '4px' }}>{page.content || ''}</div>
                         </div>
-
                         {page.infographicUrl && page.infographicUrl.trim() !== '' && (
-                          <div
-                            className="fb-read-media"
-                            onClick={() =>
-                              setLightboxSrc(resolveFallbackImageUrl(page.infographicUrl) || page.infographicUrl)
-                            }
-                          >
+                          <div className="fb-read-media" onClick={() => setLightboxSrc(resolveFallbackImageUrl(page.infographicUrl) || page.infographicUrl)}>
                             <SmartImage src={page.infographicUrl} alt="ภาพอินโฟกราฟิก" />
-                            <div className="fb-read-media-overlay">
-                              <i className="fa-solid fa-magnifying-glass-plus"></i> แตะเพื่อซูมภาพเต็มจอ
-                            </div>
+                            <div className="fb-read-media-overlay"><i className="fa-solid fa-magnifying-glass-plus"></i> แตะเพื่อซูมภาพเต็มจอ</div>
                           </div>
                         )}
-
                         <div className="fb-actions-bar">
-                          <button
-                            type="button"
-                            className={`fb-action-btn ${readLiked ? 'liked' : ''}`}
-                            onClick={() => setReadLiked((l) => !l)}
-                          >
+                          <button type="button" className={`fb-action-btn ${readLiked ? 'liked' : ''}`} onClick={() => setReadLiked((l) => !l)}>
                             <i className={readLiked ? 'fa-solid fa-thumbs-up' : 'fa-regular fa-thumbs-up'}></i>{' '}
                             <span>{readLiked ? 'ถูกใจแล้ว (1)' : 'ถูกใจ'}</span>
                           </button>
                           <span className="fb-action-btn" style={{ cursor: 'default' }}>
-                            <i className="fa-solid fa-clock-rotate-left" style={{ color: 'var(--pastel-purple)' }}></i>{' '}
-                            บังคับอ่านทีละหน้า
+                            <i className="fa-solid fa-clock-rotate-left" style={{ color: 'var(--pastel-purple)' }}></i> บังคับอ่านทีละหน้า
                           </span>
                         </div>
                       </div>
-
                       <div className="card" style={{ padding: '16px 18px', textAlign: 'center' }}>
                         <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                           <i className="fa-solid fa-book-reader" style={{ color: 'var(--pastel-purple)' }}></i> บังคับอ่านหน้านี้อย่างน้อย{' '}
@@ -2875,17 +2737,11 @@ export default function App() {
                           }}
                         >
                           {readTimeLeft > 0 ? (
-                            <>
-                              หน้าถัดไป <i className="fa-solid fa-arrow-right"></i>
-                            </>
+                            <>หน้าถัดไป <i className="fa-solid fa-arrow-right"></i></>
                           ) : currentPageIndex < totalPages - 1 ? (
-                            <>
-                              หน้าถัดไป: อ่านหน้า {currentPageIndex + 2}/{totalPages} <i className="fa-solid fa-arrow-right"></i>
-                            </>
+                            <>หน้าถัดไป: อ่านหน้า {currentPageIndex + 2}/{totalPages} <i className="fa-solid fa-arrow-right"></i></>
                           ) : (
-                            <>
-                              จบการอ่าน: ไปเล่นเกมทบทวนความรู้ <i className="fa-solid fa-arrow-right"></i>
-                            </>
+                            <>จบการอ่าน: ไปเล่นเกมทบทวนความรู้ <i className="fa-solid fa-arrow-right"></i></>
                           )}
                         </button>
                       </div>
@@ -2898,23 +2754,11 @@ export default function App() {
             {view === 'view-step-matching' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    อ่านเนื้อหา
-                  </div>
-                  <div className="step-item active">
-                    <div className="step-circle">2</div>เกมทบทวน
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">3</div>ทำใบงาน
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">4</div>แบบทดสอบ
-                  </div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>อ่านเนื้อหา</div>
+                  <div className="step-item active"><div className="step-circle">2</div>เกมทบทวน</div>
+                  <div className="step-item"><div className="step-circle">3</div>ทำใบงาน</div>
+                  <div className="step-item"><div className="step-circle">4</div>แบบทดสอบ</div>
                 </div>
-
                 {(() => {
                   const gameMode: LessonGameMode = getLessonGameMode(currentLesson);
                   const total =
@@ -2932,7 +2776,6 @@ export default function App() {
                         ? categoryDoneCount
                         : matchedPairIds.length;
                   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-
                   const gameHeading =
                     gameMode === 'sequence'
                       ? 'เกมเรียงลำดับขั้นตอน / เหตุการณ์ประจำบทเรียน'
@@ -2969,12 +2812,7 @@ export default function App() {
                               <i className="fa-solid fa-shuffle"></i> {gameMode === 'sequence' ? 'ล้าง/สลับใหม่' : 'สลับการ์ด'}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline"
-                            onClick={() => setMatchingMuted((m) => !m)}
-                            title="เปิด/ปิดเสียง"
-                          >
+                          <button type="button" className="btn btn-sm btn-outline" onClick={() => setMatchingMuted((m) => !m)} title="เปิด/ปิดเสียง">
                             <i className={matchingMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high'}></i>
                           </button>
                         </div>
@@ -2986,22 +2824,11 @@ export default function App() {
                           <strong style={{ color: 'var(--pastel-purple)' }}>{pct}%</strong>
                         </div>
                         <div className="matching-progress-bar">
-                          <div
-                            className={`matching-progress-fill ${matchingCompleted ? 'done' : ''}`}
-                            style={{ width: `${pct}%` }}
-                          />
+                          <div className={`matching-progress-fill ${matchingCompleted ? 'done' : ''}`} style={{ width: `${pct}%` }} />
                         </div>
                       </div>
 
-                      <div
-                        className={`matching-feedback ${
-                          matchingFeedback.type === 'success'
-                            ? 'success'
-                            : matchingFeedback.type === 'error'
-                              ? 'error'
-                              : ''
-                        }`}
-                      >
+                      <div className={`matching-feedback ${matchingFeedback.type === 'success' ? 'success' : matchingFeedback.type === 'error' ? 'error' : ''}`}>
                         {matchingFeedback.type === 'success' ? (
                           <i className="fa-solid fa-circle-check"></i>
                         ) : matchingFeedback.type === 'error' ? (
@@ -3012,14 +2839,10 @@ export default function App() {
                         <span>{matchingFeedback.text}</span>
                       </div>
 
-                      {/* โหมด 1: จับคู่ซ้าย-ขวา */}
                       {gameMode === 'matching' && (
                         <div className="matching-board">
                           <div className="matching-col">
-                            <div className="matching-col-title">
-                              <span>ฝั่งซ้าย · หัวข้อ</span>
-                              <span className="matching-col-hint">แตะเลือก</span>
-                            </div>
+                            <div className="matching-col-title"><span>ฝั่งซ้าย · หัวข้อ</span><span className="matching-col-hint">แตะเลือก</span></div>
                             <div className="matching-card-list">
                               {matchingLeftOrder.map((item) => {
                                 const isMatched = matchedPairIds.includes(item.id);
@@ -3030,15 +2853,7 @@ export default function App() {
                                     key={item.id}
                                     type="button"
                                     disabled={isMatched}
-                                    className={`match-card left-side ${
-                                      isMatched
-                                        ? 'matched'
-                                        : isMismatch
-                                          ? 'mismatch animate-shake'
-                                          : isSelected
-                                            ? 'selected-left'
-                                            : ''
-                                    }`}
+                                    className={`match-card left-side ${isMatched ? 'matched' : isMismatch ? 'mismatch animate-shake' : isSelected ? 'selected-left' : ''}`}
                                     onClick={() => onPickLeftCard(item.id)}
                                   >
                                     <span>{item.term}</span>
@@ -3048,12 +2863,8 @@ export default function App() {
                               })}
                             </div>
                           </div>
-
                           <div className="matching-col">
-                            <div className="matching-col-title">
-                              <span>ฝั่งขวา · คำตอบที่คู่กัน</span>
-                              <span className="matching-col-hint">แตะจับคู่</span>
-                            </div>
+                            <div className="matching-col-title"><span>ฝั่งขวา · คำตอบที่คู่กัน</span><span className="matching-col-hint">แตะจับคู่</span></div>
                             <div className="matching-card-list">
                               {matchingRightOrder.map((item) => {
                                 const isMatched = matchedPairIds.includes(item.id);
@@ -3064,15 +2875,7 @@ export default function App() {
                                     key={item.id}
                                     type="button"
                                     disabled={isMatched}
-                                    className={`match-card right-side ${
-                                      isMatched
-                                        ? 'matched'
-                                        : isMismatch
-                                          ? 'mismatch animate-shake'
-                                          : isSelected
-                                            ? 'selected-right'
-                                            : ''
-                                    }`}
+                                    className={`match-card right-side ${isMatched ? 'matched' : isMismatch ? 'mismatch animate-shake' : isSelected ? 'selected-right' : ''}`}
                                     onClick={() => onPickRightCard(item.id)}
                                   >
                                     <span>{item.match}</span>
@@ -3085,7 +2888,6 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* โหมด 2: เปิดการ์ดความจำ */}
                       {gameMode === 'flip' && (
                         <div className="flip-card-grid">
                           {flipDeck.map((card, idx) => {
@@ -3097,17 +2899,7 @@ export default function App() {
                                 key={card.uid}
                                 type="button"
                                 disabled={isMatched}
-                                className={`flip-card-btn ${
-                                  !isFlipped
-                                    ? 'face-down'
-                                    : isMatched
-                                      ? 'matched'
-                                      : isMismatch
-                                        ? 'mismatch animate-shake'
-                                        : card.side === 'term'
-                                          ? 'flipped-term'
-                                          : 'flipped-match'
-                                }`}
+                                className={`flip-card-btn ${!isFlipped ? 'face-down' : isMatched ? 'matched' : isMismatch ? 'mismatch animate-shake' : card.side === 'term' ? 'flipped-term' : 'flipped-match'}`}
                                 onClick={() => onFlipCardClick(card.uid)}
                               >
                                 {!isFlipped ? (
@@ -3117,13 +2909,9 @@ export default function App() {
                                   </>
                                 ) : (
                                   <>
-                                    <span className={`flip-card-tag ${isMatched ? 'done' : card.side}`}>
-                                      {card.side === 'term' ? 'หัวข้อ' : 'ความหมาย'}
-                                    </span>
+                                    <span className={`flip-card-tag ${isMatched ? 'done' : card.side}`}>{card.side === 'term' ? 'หัวข้อ' : 'ความหมาย'}</span>
                                     <span className="flip-card-text">{card.text}</span>
-                                    {isMatched && (
-                                      <i className="fa-solid fa-circle-check" style={{ color: '#059669', fontSize: '0.9rem' }}></i>
-                                    )}
+                                    {isMatched && <i className="fa-solid fa-circle-check" style={{ color: '#059669', fontSize: '0.9rem' }}></i>}
                                   </>
                                 )}
                               </button>
@@ -3132,90 +2920,54 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* โหมด 3 (เกมใหม่): เรียงลำดับขั้นตอน / เหตุการณ์ */}
                       {gameMode === 'sequence' && (
                         <div className="sequence-board">
                           <div className="sequence-section">
                             <div className="sequence-section-head">
-                              <span>
-                                <i className="fa-solid fa-list-ol" style={{ color: 'var(--pastel-purple)' }}></i> ลำดับคำตอบของคุณ (แตะช่องที่วางแล้วเพื่อนำออก)
-                              </span>
+                              <span><i className="fa-solid fa-list-ol" style={{ color: 'var(--pastel-purple)' }}></i> ลำดับคำตอบของคุณ (แตะช่องที่วางแล้วเพื่อนำออก)</span>
                             </div>
                             <div className="sequence-slots-list">
                               {sequenceTargetSteps.map((_, slotIdx) => {
                                 const placedId = sequencePlacedIds[slotIdx];
                                 const placedStep = sequenceTargetSteps.find((s) => s.id === placedId);
                                 const isWrongSlot = sequenceWrongSlotIndices.includes(slotIdx);
-                                const isRightDone = matchingCompleted;
-
                                 return (
                                   <button
                                     key={slotIdx}
                                     type="button"
                                     disabled={!placedStep || matchingCompleted}
-                                    className={`sequence-slot-btn ${
-                                      !placedStep
-                                        ? 'empty'
-                                        : isRightDone
-                                          ? 'correct'
-                                          : isWrongSlot
-                                            ? 'wrong animate-shake'
-                                            : 'filled'
-                                    }`}
+                                    className={`sequence-slot-btn ${!placedStep ? 'empty' : matchingCompleted ? 'correct' : isWrongSlot ? 'wrong animate-shake' : 'filled'}`}
                                     onClick={() => placedStep && onRemoveSequenceSlot(slotIdx)}
                                   >
                                     <span className="sequence-num-pill font-mono-num">{slotIdx + 1}</span>
-                                    <span className="sequence-slot-text">
-                                      {placedStep ? placedStep.text : `แตะเลือกขั้นตอนที่ ${slotIdx + 1} จากด้านล่าง...`}
-                                    </span>
-                                    {placedStep && !matchingCompleted && (
-                                      <span className="sequence-remove-hint">
-                                        <i className="fa-solid fa-rotate-left"></i>
-                                      </span>
-                                    )}
-                                    {isRightDone && <i className="fa-solid fa-circle-check" style={{ color: '#059669' }}></i>}
+                                    <span className="sequence-slot-text">{placedStep ? placedStep.text : `แตะเลือกขั้นตอนที่ ${slotIdx + 1} จากด้านล่าง...`}</span>
+                                    {placedStep && !matchingCompleted && <span className="sequence-remove-hint"><i className="fa-solid fa-rotate-left"></i></span>}
+                                    {matchingCompleted && <i className="fa-solid fa-circle-check" style={{ color: '#059669' }}></i>}
                                   </button>
                                 );
                               })}
                             </div>
                           </div>
-
                           {!matchingCompleted && (
                             <div className="sequence-section">
                               <div className="sequence-section-head">
-                                <span>
-                                  <i className="fa-solid fa-hand-pointer" style={{ color: 'var(--pastel-pink)' }}></i> การ์ดขั้นตอนที่ยังไม่ได้วาง (แตะเพื่อใส่ตามลำดับ)
-                                </span>
+                                <span><i className="fa-solid fa-hand-pointer" style={{ color: 'var(--pastel-pink)' }}></i> การ์ดขั้นตอนที่ยังไม่ได้วาง (แตะเพื่อใส่ตามลำดับ)</span>
                               </div>
                               <div className="sequence-bank-grid">
                                 {sequenceBank.map((step) => {
                                   const used = sequencePlacedIds.includes(step.id);
                                   return (
-                                    <button
-                                      key={step.id}
-                                      type="button"
-                                      disabled={used}
-                                      className={`sequence-bank-card ${used ? 'used' : ''}`}
-                                      onClick={() => onPickSequenceBankCard(step.id)}
-                                    >
+                                    <button key={step.id} type="button" disabled={used} className={`sequence-bank-card ${used ? 'used' : ''}`} onClick={() => onPickSequenceBankCard(step.id)}>
                                       <span>{step.text}</span>
                                       {!used && <i className="fa-solid fa-plus" style={{ color: 'var(--pastel-purple)', flexShrink: 0 }}></i>}
                                     </button>
                                   );
                                 })}
                               </div>
-
                               <button
                                 type="button"
                                 className="btn btn-sm"
-                                style={{
-                                  marginTop: '12px',
-                                  width: '100%',
-                                  background:
-                                    sequencePlacedIds.length === sequenceTargetSteps.length
-                                      ? 'var(--success)'
-                                      : undefined,
-                                }}
+                                style={{ marginTop: '12px', width: '100%', background: sequencePlacedIds.length === sequenceTargetSteps.length ? 'var(--success)' : undefined }}
                                 disabled={sequencePlacedIds.length < sequenceTargetSteps.length}
                                 onClick={checkSequenceAnswer}
                               >
@@ -3229,47 +2981,21 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* โหมด 4 (เกมใหม่): แยกหมวดหมู่ไว / ใช่หรือหลอก */}
                       {gameMode === 'category' && (
                         <div className="category-arena">
                           {!matchingCompleted && categoryQueue.length > 0 ? (
                             <>
-                              <div
-                                className={`category-card-prompt ${
-                                  categoryCardStatus === 'correct'
-                                    ? 'is-correct'
-                                    : categoryCardStatus === 'wrong'
-                                      ? 'is-wrong animate-shake'
-                                      : ''
-                                }`}
-                              >
+                              <div className={`category-card-prompt ${categoryCardStatus === 'correct' ? 'is-correct' : categoryCardStatus === 'wrong' ? 'is-wrong animate-shake' : ''}`}>
                                 <div className="category-card-badge">
-                                  <span>
-                                    การ์ดที่ {Math.min(categoryDoneCount + 1, categoryTotalCount)} / {categoryTotalCount}
-                                  </span>
-                                  {categoryStreak >= 2 && (
-                                    <span className="category-streak-pill">🔥 {categoryStreak} ข้อติด!</span>
-                                  )}
+                                  <span>การ์ดที่ {Math.min(categoryDoneCount + 1, categoryTotalCount)} / {categoryTotalCount}</span>
+                                  {categoryStreak >= 2 && <span className="category-streak-pill">🔥 {categoryStreak} ข้อติด!</span>}
                                 </div>
                                 <p className="category-card-text">{categoryQueue[0].text}</p>
-                                <span className="category-card-sub">
-                                  <i className="fa-solid fa-hand-pointer"></i> แตะเลือกหมวดหมู่ที่ถูกต้องด้านล่าง
-                                </span>
+                                <span className="category-card-sub"><i className="fa-solid fa-hand-pointer"></i> แตะเลือกหมวดหมู่ที่ถูกต้องด้านล่าง</span>
                               </div>
-
-                              <div
-                                className={`category-buckets-grid ${
-                                  categoryNames.length === 3 ? 'cols-3' : categoryNames.length === 4 ? 'cols-4' : 'cols-2'
-                                }`}
-                              >
+                              <div className={`category-buckets-grid ${categoryNames.length === 3 ? 'cols-3' : categoryNames.length === 4 ? 'cols-4' : 'cols-2'}`}>
                                 {categoryNames.map((catName, catIdx) => (
-                                  <button
-                                    key={catIdx}
-                                    type="button"
-                                    disabled={matchingLockedAnim}
-                                    className={`category-bucket-btn cat-theme-${catIdx % 4}`}
-                                    onClick={() => onPickCategoryBucket(catIdx)}
-                                  >
+                                  <button key={catIdx} type="button" disabled={matchingLockedAnim} className={`category-bucket-btn cat-theme-${catIdx % 4}`} onClick={() => onPickCategoryBucket(catIdx)}>
                                     <span className="category-bucket-label">{catName}</span>
                                   </button>
                                 ))}
@@ -3278,12 +3004,8 @@ export default function App() {
                           ) : (
                             <div className="category-done-banner">
                               <i className="fa-solid fa-trophy" style={{ fontSize: '2rem', color: '#D97706' }}></i>
-                              <h3 style={{ fontSize: '1.05rem', color: '#065F46', marginTop: '6px' }}>
-                                แยกหมวดหมู่ครบทั้ง {categoryTotalCount} ข้อเรียบร้อยแล้ว!
-                              </h3>
-                              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                                พลาดทั้งหมด {matchingMistakes} ครั้ง — พร้อมเข้าทำใบงานประจำครั้งแล้วครับ
-                              </p>
+                              <h3 style={{ fontSize: '1.05rem', color: '#065F46', marginTop: '6px' }}>แยกหมวดหมู่ครบทั้ง {categoryTotalCount} ข้อเรียบร้อยแล้ว!</h3>
+                              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '2px' }}>พลาดทั้งหมด {matchingMistakes} ครั้ง — พร้อมเข้าทำใบงานประจำครั้งแล้วครับ</p>
                             </div>
                           )}
                         </div>
@@ -3292,8 +3014,7 @@ export default function App() {
                       <button type="button" className="btn" disabled={!matchingCompleted} onClick={goToAssignmentStep}>
                         {matchingCompleted ? (
                           <>
-                            <i className="fa-solid fa-circle-check"></i> ผ่านภารกิจทบทวนแล้ว • ไปทำใบงานประจำครั้ง{' '}
-                            <i className="fa-solid fa-arrow-right"></i>
+                            <i className="fa-solid fa-circle-check"></i> ผ่านภารกิจทบทวนแล้ว • ไปทำใบงานประจำครั้ง <i className="fa-solid fa-arrow-right"></i>
                           </>
                         ) : (
                           <>
@@ -3310,112 +3031,61 @@ export default function App() {
             {view === 'view-step-assignment' && currentLesson && (
               <div className="view-panel">
                 <div className="step-indicator">
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    อ่านเนื้อหา
-                  </div>
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    เกมทบทวน
-                  </div>
-                  <div className="step-item active">
-                    <div className="step-circle">3</div>ทำใบงาน
-                  </div>
-                  <div className="step-item">
-                    <div className="step-circle">4</div>แบบทดสอบ
-                  </div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>อ่านเนื้อหา</div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>เกมทบทวน</div>
+                  <div className="step-item active"><div className="step-circle">3</div>ทำใบงาน</div>
+                  <div className="step-item"><div className="step-circle">4</div>แบบทดสอบ</div>
                 </div>
-
                 <div className="fb-post-card">
                   <div className="fb-post-header">
-                    <div className="fb-avatar">
-                      <i className="fa-solid fa-chalkboard-user"></i>
-                    </div>
+                    <div className="fb-avatar"><i className="fa-solid fa-chalkboard-user"></i></div>
                     <div className="fb-meta">
                       <h4>คุณครูผู้สอน • ศูนย์การเรียนชุมชน</h4>
-                      <span>
-                        <i className="fa-solid fa-clock"></i> ภารกิจใบงานประจำครั้ง •{' '}
-                        <i className="fa-solid fa-earth-americas"></i> สาธารณะ
-                      </span>
+                      <span><i className="fa-solid fa-clock"></i> ภารกิจใบงานประจำครั้ง • <i className="fa-solid fa-earth-americas"></i> สาธารณะ</span>
                     </div>
                   </div>
-
                   <div className="fb-content">
-                    <div className="fb-tags-badge">
-                      #{currentLesson.code} • {currentLesson.session}
-                    </div>
-                    <p style={{ marginBottom: '8px' }}>
-                      สวัสดีนักศึกษาทุกคน ให้นักศึกษาอ่านโจทย์และพิมพ์คำตอบใบงานด้วยตนเองลงในช่องข้อความใต้แต่ละข้อได้เลยครับ
-                    </p>
-
+                    <div className="fb-tags-badge">#{currentLesson.code} • {currentLesson.session}</div>
+                    <p style={{ marginBottom: '8px' }}>สวัสดีนักศึกษาทุกคน ให้นักศึกษาอ่านโจทย์และพิมพ์คำตอบใบงานด้วยตนเองลงในช่องข้อความใต้แต่ละข้อได้เลยครับ</p>
                     <div className="anti-paste-banner">
-                      <i
-                        className="fa-solid fa-keyboard"
-                        style={{ color: 'var(--pastel-purple)', fontSize: '1.15rem', marginTop: '2px' }}
-                      ></i>
+                      <i className="fa-solid fa-keyboard" style={{ color: 'var(--pastel-purple)', fontSize: '1.15rem', marginTop: '2px' }}></i>
                       <div>
-                        <strong>ระบบฝึกทักษะการอ่านและพิมพ์ตอบด้วยตนเอง (ห้ามคัดลอก-วาง):</strong>
-                        <br />
+                        <strong>ระบบฝึกทักษะการอ่านและพิมพ์ตอบด้วยตนเอง (ห้ามคัดลอก-วาง):</strong><br />
                         ไม่อนุญาตให้กด Copy / Paste (Ctrl+V / คลิกขวาวาง / ลากวาง) ลงในช่องใบงาน เพื่อให้นักศึกษาได้อ่านทำความเข้าใจและเรียบเรียงคำตอบด้วยตนเองครับ
                       </div>
                     </div>
-
                     {(() => {
-                      const gradedScore = currentStudentLessonRecord
-                        ? getRecordAssignmentScore(currentStudentLessonRecord)
-                        : null;
-                      const alreadySub = currentStudentLessonRecord
-                        ? hasStudentSubmittedAssignment(currentStudentLessonRecord)
-                        : false;
+                      const gradedScore = currentStudentLessonRecord ? getRecordAssignmentScore(currentStudentLessonRecord) : null;
+                      const alreadySub = currentStudentLessonRecord ? hasStudentSubmittedAssignment(currentStudentLessonRecord) : false;
                       if (gradedScore !== null) {
                         return (
                           <div className="paste-warning-alert" style={{ background: '#ECFDF5', borderColor: '#A7F3D0', color: '#065F46' }}>
-                            <span>
-                              <i className="fa-solid fa-lock"></i> <strong>ใบงานนี้คุณครูตรวจให้คะแนนแล้ว ({gradedScore}/10 คะแนน)</strong> ระบบล็อคช่องคำตอบเพื่อป้องกันการเขียนทับคะแนนเดิมครับ
-                            </span>
+                            <span><i className="fa-solid fa-lock"></i> <strong>ใบงานนี้คุณครูตรวจให้คะแนนแล้ว ({gradedScore}/10 คะแนน)</strong> ระบบล็อคช่องคำตอบเพื่อป้องกันการเขียนทับคะแนนเดิมครับ</span>
                           </div>
                         );
                       }
                       if (alreadySub) {
                         return (
                           <div className="paste-warning-alert" style={{ background: '#FFF7EA', borderColor: '#F7D6B5', color: '#8C5319' }}>
-                            <span>
-                              <i className="fa-solid fa-triangle-exclamation"></i> <strong>คุณเคยส่งใบงานนี้ไปแล้ว</strong> หากแก้ไขและกดส่งใหม่ ระบบจะบันทึกทับคำตอบเดิมครับ
-                            </span>
+                            <span><i className="fa-solid fa-triangle-exclamation"></i> <strong>คุณเคยส่งใบงานนี้ไปแล้ว</strong> หากแก้ไขและกดส่งใหม่ ระบบจะบันทึกทับคำตอบเดิมครับ</span>
                           </div>
                         );
                       }
                       return null;
                     })()}
-
                     {pasteWarningCount > 0 && (
                       <div className="paste-warning-alert">
-                        <span>
-                          <i className="fa-solid fa-shield-halved"></i> {pasteWarningText}
-                        </span>
+                        <span><i className="fa-solid fa-shield-halved"></i> {pasteWarningText}</span>
                         <span style={{ fontSize: '0.76rem', fontWeight: 600 }}>แจ้งเตือน {pasteWarningCount} ครั้ง</span>
                       </div>
                     )}
-
                     {(currentLesson.assignmentTasks || ['ให้นักศึกษาสรุปสิ่งที่ได้เรียนรู้']).map((taskText, index) => {
                       const val = assignAnswers[index] || '';
                       return (
                         <div key={index} className="fb-task-callout">
-                          <div
-                            className="no-copy-zone"
-                            onCopy={(e) => e.preventDefault()}
-                            onContextMenu={(e) => e.preventDefault()}
-                          >
-                            <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--pastel-pink)', marginBottom: '5px' }}>
-                              📌 ภารกิจข้อที่ {index + 1}:
-                            </div>
-                            <div style={{ fontSize: '0.92rem', color: 'var(--text-dark)', marginBottom: '8px', lineHeight: 1.6 }}>
-                              {taskText}
-                            </div>
+                          <div className="no-copy-zone" onCopy={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
+                            <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--pastel-pink)', marginBottom: '5px' }}>📌 ภารกิจข้อที่ {index + 1}:</div>
+                            <div style={{ fontSize: '0.92rem', color: 'var(--text-dark)', marginBottom: '8px', lineHeight: 1.6 }}>{taskText}</div>
                           </div>
                           <div className="fb-comment-box">
                             <textarea
@@ -3424,29 +3094,13 @@ export default function App() {
                               spellCheck={false}
                               placeholder={`พิมพ์คำตอบข้อที่ ${index + 1} ด้วยตนเองที่นี่ (ห้ามวางข้อความ)...`}
                               value={val}
-                              onCompositionStart={() => {
-                                isThaiComposingRef.current = true;
-                              }}
-                              onCompositionEnd={() => {
-                                isThaiComposingRef.current = false;
-                              }}
-                              onPaste={(e) => {
-                                e.preventDefault();
-                                triggerPasteWarning('ไม่อนุญาตให้วางข้อความ (Paste) ในใบงาน กรุณาอ่านและพิมพ์คำตอบด้วยตนเองครับ');
-                              }}
-                              onDrop={(e) => {
-                                e.preventDefault();
-                                triggerPasteWarning('ไม่อนุญาตให้ลากวางข้อความลงในช่องคำตอบครับ');
-                              }}
-                              onCopy={(e) => {
-                                e.preventDefault();
-                                triggerPasteWarning('ไม่อนุญาตให้คัดลอกข้อความในหน้าใบงานครับ');
-                              }}
+                              onCompositionStart={() => { isThaiComposingRef.current = true; }}
+                              onCompositionEnd={() => { isThaiComposingRef.current = false; }}
+                              onPaste={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้วางข้อความ (Paste) ในใบงาน กรุณาอ่านและพิมพ์คำตอบด้วยตนเองครับ'); }}
+                              onDrop={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้ลากวางข้อความลงในช่องคำตอบครับ'); }}
+                              onCopy={(e) => { e.preventDefault(); triggerPasteWarning('ไม่อนุญาตให้คัดลอกข้อความในหน้าใบงานครับ'); }}
                               onCut={(e) => e.preventDefault()}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                triggerPasteWarning('ปิดใช้งานเมนูคลิกขวาในช่องตอบใบงานเพื่อป้องกันการคัดลอกวางครับ');
-                              }}
+                              onContextMenu={(e) => { e.preventDefault(); triggerPasteWarning('ปิดใช้งานเมนูคลิกขวาในช่องตอบใบงานเพื่อป้องกันการคัดลอกวางครับ'); }}
                               onKeyDown={(e) => {
                                 const isMod = e.ctrlKey || e.metaKey;
                                 const k = (e.key || '').toLowerCase();
@@ -3459,16 +3113,11 @@ export default function App() {
                                 const nextVal = e.target.value;
                                 const nativeEvent = e.nativeEvent as InputEvent;
                                 const inputType = nativeEvent?.inputType ? String(nativeEvent.inputType) : '';
-                                if (
-                                  inputType === 'insertFromPaste' ||
-                                  inputType === 'insertFromDrop' ||
-                                  inputType === 'insertFromPasteAsQuotation'
-                                ) {
+                                if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop' || inputType === 'insertFromPasteAsQuotation') {
                                   triggerPasteWarning('ไม่อนุญาตให้วางข้อความ (Paste) ในใบงาน กรุณาพิมพ์คำตอบด้วยตนเองครับ');
                                   return;
                                 }
-                                const diff = nextVal.length - val.length;
-                                if (!isThaiComposingRef.current && diff > 25) {
+                                if (!isThaiComposingRef.current && nextVal.length - val.length > 25) {
                                   triggerPasteWarning('ตรวจพบการวางข้อความจำนวนมากพร้อมกัน ระบบไม่อนุญาตให้วางคำตอบครับ');
                                   return;
                                 }
@@ -3476,25 +3125,16 @@ export default function App() {
                               }}
                             />
                             <div className="fb-comment-footer">
-                              <span>
-                                <i className="fa-solid fa-pen-nib"></i> คำตอบของ: {currentStudent ? currentStudent.name : 'นักศึกษา'}
-                              </span>
-                              <span style={{ color: 'var(--pastel-purple)', fontWeight: 500 }}>
-                                {val.trim().length} ตัวอักษร
-                              </span>
+                              <span><i className="fa-solid fa-pen-nib"></i> คำตอบของ: {currentStudent ? currentStudent.name : 'นักศึกษา'}</span>
+                              <span style={{ color: 'var(--pastel-purple)', fontWeight: 500 }}>{val.trim().length} ตัวอักษร</span>
                             </div>
                           </div>
                         </div>
                       );
                     })}
                   </div>
-
                   <div className="fb-actions-bar">
-                    <button
-                      type="button"
-                      className={`fb-action-btn ${assignLiked ? 'liked' : ''}`}
-                      onClick={() => setAssignLiked((l) => !l)}
-                    >
+                    <button type="button" className={`fb-action-btn ${assignLiked ? 'liked' : ''}`} onClick={() => setAssignLiked((l) => !l)}>
                       <i className={assignLiked ? 'fa-solid fa-thumbs-up' : 'fa-regular fa-thumbs-up'}></i>{' '}
                       <span>{assignLiked ? 'ถูกใจแล้ว (1)' : 'ถูกใจ'}</span>
                     </button>
@@ -3503,7 +3143,6 @@ export default function App() {
                     </span>
                   </div>
                 </div>
-
                 {currentStudentLessonRecord && getRecordAssignmentScore(currentStudentLessonRecord) !== null ? (
                   <button
                     type="button"
@@ -3520,21 +3159,14 @@ export default function App() {
                     }}
                   >
                     <i className="fa-solid fa-arrow-right"></i>{' '}
-                    {(Number(currentStudentLessonRecord.quizAttempts) || 0) >= 2
-                      ? 'เรียนครบแล้ว • กลับหน้าแรก'
-                      : 'ใบงานตรวจแล้ว • ข้ามไปทำแบบทดสอบ'}
+                    {(Number(currentStudentLessonRecord.quizAttempts) || 0) >= 2 ? 'เรียนครบแล้ว • กลับหน้าแรก' : 'ใบงานตรวจแล้ว • ข้ามไปทำแบบทดสอบ'}
                   </button>
                 ) : (
                   <button type="button" className="btn" disabled={assignSaveBusy} onClick={saveAssignmentAndNext}>
                     {assignSaveBusy ? (
-                      <>
-                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกงานขึ้นระบบคลาวด์...
-                      </>
+                      <><i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกงานขึ้นระบบคลาวด์...</>
                     ) : (
-                      <>
-                        <i className="fa-solid fa-paper-plane"></i> ส่งคำตอบใบงาน และทำแบบทดสอบ{' '}
-                        <i className="fa-solid fa-arrow-right"></i>
-                      </>
+                      <><i className="fa-solid fa-paper-plane"></i> ส่งคำตอบใบงาน และทำแบบทดสอบ <i className="fa-solid fa-arrow-right"></i></>
                     )}
                   </button>
                 )}
@@ -3544,85 +3176,39 @@ export default function App() {
             {view === 'view-step-quiz' && currentLesson && currentStudent && (
               <div className="view-panel">
                 <div className="step-indicator">
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    อ่านเนื้อหา
-                  </div>
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    เกมทบทวน
-                  </div>
-                  <div className="step-item completed">
-                    <div className="step-circle">
-                      <i className="fa-solid fa-check"></i>
-                    </div>
-                    ทำใบงาน
-                  </div>
-                  <div className="step-item active">
-                    <div className="step-circle">4</div>แบบทดสอบ
-                  </div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>อ่านเนื้อหา</div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>เกมทบทวน</div>
+                  <div className="step-item completed"><div className="step-circle"><i className="fa-solid fa-check"></i></div>ทำใบงาน</div>
+                  <div className="step-item active"><div className="step-circle">4</div>แบบทดสอบ</div>
                 </div>
-
                 {(() => {
                   const normId = normalizeStdId(currentStudent.id);
-                  const rec = records.find(
-                    (r) =>
-                      normalizeStdId(r.stdId || r.stdid) === normId &&
-                      String(r.lessonId || '').trim() === currentLesson.id
-                  );
+                  const rec = records.find((r) => normalizeStdId(r.stdId || r.stdid) === normId && String(r.lessonId || '').trim() === currentLesson.id);
                   const attempts = rec ? Number(rec.quizAttempts) || 0 : 0;
                   const bestScore = rec ? Number(rec.bestQuizScore) || 0 : 0;
                   const totalQ = currentLesson.questions.length;
                   const passScore = Math.ceil(totalQ * 0.6);
-
                   return (
                     <div className="card">
-                      <div
-                        style={{
-                          background: 'var(--pastel-purple-light)',
-                          border: '1px solid #DFCFEA',
-                          padding: '12px 14px',
-                          borderRadius: '12px',
-                          marginBottom: '16px',
-                          fontSize: '0.85rem',
-                        }}
-                      >
-                        <i className="fa-solid fa-circle-info" style={{ color: 'var(--pastel-purple)' }}></i> แบบทดสอบ {totalQ}{' '}
-                        ข้อ (ข้อละ 1 คะแนน) | สอบได้ 2 ครั้ง (คิดคะแนนสูงสุด) | เกณฑ์ผ่าน {passScore} คะแนน
+                      <div style={{ background: 'var(--pastel-purple-light)', border: '1px solid #DFCFEA', padding: '12px 14px', borderRadius: '12px', marginBottom: '16px', fontSize: '0.85rem' }}>
+                        <i className="fa-solid fa-circle-info" style={{ color: 'var(--pastel-purple)' }}></i> แบบทดสอบ {totalQ} ข้อ (ข้อละ 1 คะแนน) | สอบได้ 2 ครั้ง (คิดคะแนนสูงสุด) | เกณฑ์ผ่าน {passScore} คะแนน
                         <div style={{ fontWeight: 600, color: 'var(--pastel-purple)', marginTop: '4px' }}>
                           สิทธิ์การสอบ: ครั้งที่ {attempts + 1} จาก 2 ครั้ง (คะแนนสูงสุดเดิม: {bestScore}/{totalQ})
                         </div>
                       </div>
-
                       {currentLesson.questions.map((qItem, qIdx) => (
                         <div key={qIdx} className="question-card">
                           <p style={{ fontWeight: 500, marginBottom: '8px' }}>{qItem.q}</p>
                           {qItem.options.map((opt, optIdx) => (
                             <label key={optIdx} className="option-label">
-                              <input
-                                type="radio"
-                                name={`question_${qIdx}`}
-                                checked={quizSelected[qIdx] === optIdx}
-                                onChange={() => setQuizSelected((prev) => ({ ...prev, [qIdx]: optIdx }))}
-                              />
+                              <input type="radio" name={`question_${qIdx}`} checked={quizSelected[qIdx] === optIdx} onChange={() => setQuizSelected((prev) => ({ ...prev, [qIdx]: optIdx }))} />
                               <span>{opt}</span>
                             </label>
                           ))}
                         </div>
                       ))}
-
                       <button type="button" className="btn" disabled={quizSubmitBusy} onClick={submitQuiz}>
-                        {quizSubmitBusy ? (
-                          <>
-                            <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกคะแนนลงระบบ...
-                          </>
-                        ) : (
-                          'ส่งคำตอบแบบทดสอบ'
-                        )}
+                        {quizSubmitBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกคะแนนลงระบบ...</> : 'ส่งคำตอบแบบทดสอบ'}
                       </button>
                     </div>
                   );
@@ -3632,65 +3218,24 @@ export default function App() {
 
             {view === 'view-student-login' && (
               <div className="view-panel">
-                <span className="back-btn" onClick={() => navigate('view-home')}>
-                  <i className="fa-solid fa-arrow-left"></i> กลับหน้าแรก
-                </span>
+                <span className="back-btn" onClick={() => navigate('view-home')}><i className="fa-solid fa-arrow-left"></i> กลับหน้าแรก</span>
                 <div className="card" style={{ textAlign: 'center', maxWidth: '480px', margin: '0 auto' }}>
-                  <div
-                    style={{
-                      width: '54px',
-                      height: '54px',
-                      borderRadius: '16px',
-                      background: 'var(--pastel-pink-light)',
-                      color: 'var(--pastel-pink)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: '0 auto 12px',
-                      fontSize: '1.5rem',
-                    }}
-                  >
+                  <div style={{ width: '54px', height: '54px', borderRadius: '16px', background: 'var(--pastel-pink-light)', color: 'var(--pastel-pink)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', fontSize: '1.5rem' }}>
                     <i className="fa-solid fa-award"></i>
                   </div>
                   <h2 style={{ fontSize: '1.2rem', marginBottom: '5px' }}>ตรวจสอบผลการเรียนและคะแนน</h2>
-                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>
-                    เข้าสู่ระบบด้วยรหัสนักศึกษา 10 หลักที่ขึ้นต้นด้วยเลข 6 (รหัสผ่านคือรหัสเดียวกัน)
-                  </p>
-
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>เข้าสู่ระบบด้วยรหัสนักศึกษา 10 หลักที่ขึ้นต้นด้วยเลข 6 (รหัสผ่านคือรหัสเดียวกัน)</p>
                   <div className="input-group">
                     <label>รหัสนักศึกษา (ขึ้นต้นด้วย 6 · 10 หลัก)</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={10}
-                      value={checkStdId}
-                      onChange={(e) => setCheckStdId(sanitizeStudentIdInput(e.target.value))}
-                      placeholder="เช่น 6912345678"
-                    />
+                    <input type="text" inputMode="numeric" maxLength={10} value={checkStdId} onChange={(e) => setCheckStdId(sanitizeStudentIdInput(e.target.value))} placeholder="เช่น 6912345678" />
                     {renderStdIdValidationHint(checkStdId)}
                   </div>
                   <div className="input-group">
                     <label>รหัสผ่าน</label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={10}
-                      value={checkStdPwd}
-                      onChange={(e) => setCheckStdPwd(sanitizeStudentIdInput(e.target.value))}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') loginCheckScore();
-                      }}
-                      placeholder="กรอกรหัสนักศึกษา 10 หลัก"
-                    />
+                    <input type="password" inputMode="numeric" maxLength={10} value={checkStdPwd} onChange={(e) => setCheckStdPwd(sanitizeStudentIdInput(e.target.value))} onKeyDown={(e) => { if (e.key === 'Enter') loginCheckScore(); }} placeholder="กรอกรหัสนักศึกษา 10 หลัก" />
                   </div>
                   <button type="button" className="btn" disabled={checkLoginBusy} onClick={loginCheckScore}>
-                    {checkLoginBusy ? (
-                      <>
-                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังค้นหาข้อมูล...
-                      </>
-                    ) : (
-                      'เข้าสู่ระบบดูผลคะแนน'
-                    )}
+                    {checkLoginBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังค้นหาข้อมูล...</> : 'เข้าสู่ระบบดูผลคะแนน'}
                   </button>
                 </div>
               </div>
@@ -3698,153 +3243,66 @@ export default function App() {
 
             {view === 'view-student-result' && studentResultData && (
               <div className="view-panel">
-                <span className="back-btn" onClick={() => navigate('view-student-login')}>
-                  <i className="fa-solid fa-arrow-left"></i> ออกจากระบบ
-                </span>
+                <span className="back-btn" onClick={() => navigate('view-student-login')}><i className="fa-solid fa-arrow-left"></i> ออกจากระบบ</span>
                 <div className="card">
-                  <h3 style={{ color: 'var(--pastel-purple)', fontSize: '1.18rem' }}>
-                    ผู้เรียน: {studentResultData.stdName}
-                  </h3>
-                  <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                    รหัสนักศึกษา: {studentResultData.stdId}
-                  </p>
-                  <div
-                    style={{
-                      background: 'var(--pastel-purple-light)',
-                      border: '1px solid #DFCFEA',
-                      padding: '11px 15px',
-                      borderRadius: '12px',
-                      marginBottom: '16px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '8px',
-                    }}
-                  >
-                    <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--pastel-purple)' }}>
-                      <i className="fa-solid fa-user-check"></i> คะแนนเข้าเรียนรวมทั้งเทอม
-                    </span>
+                  <h3 style={{ color: 'var(--pastel-purple)', fontSize: '1.18rem' }}>ผู้เรียน: {studentResultData.stdName}</h3>
+                  <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '12px' }}>รหัสนักศึกษา: {studentResultData.stdId}</p>
+                  <div style={{ background: 'var(--pastel-purple-light)', border: '1px solid #DFCFEA', padding: '11px 15px', borderRadius: '12px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--pastel-purple)' }}><i className="fa-solid fa-user-check"></i> คะแนนเข้าเรียนรวมทั้งเทอม</span>
                     {studentResultData.termAttScore !== null ? (
-                      <span className="badge badge-pass" style={{ fontSize: '0.9rem' }}>
-                        {studentResultData.termAttScore} คะแนน
-                      </span>
+                      <span className="badge badge-pass" style={{ fontSize: '0.9rem' }}>{studentResultData.termAttScore} คะแนน</span>
                     ) : (
-                      <span className="badge badge-wait" style={{ fontSize: '0.85rem' }}>
-                        รอครูกรอก
-                      </span>
+                      <span className="badge badge-wait" style={{ fontSize: '0.85rem' }}>รอครูกรอก</span>
                     )}
                   </div>
-
-                  <h4 style={{ marginBottom: '6px', fontSize: '0.96rem', color: 'var(--text-dark)' }}>
-                    ผลการเข้าเรียนและคะแนนสะสม
-                  </h4>
-                  <p className="mobile-scroll-hint">
-                    <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
-                  </p>
+                  <h4 style={{ marginBottom: '6px', fontSize: '0.96rem', color: 'var(--text-dark)' }}>ผลการเข้าเรียนและคะแนนสะสม</h4>
+                  <p className="mobile-scroll-hint"><i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด</p>
                   <div className="table-container">
                     <table>
                       <thead>
-                        <tr>
-                          <th>วิชา / ครั้งที่</th>
-                          <th>เช็คชื่อ</th>
-                          <th>คะแนนสอบ (10)</th>
-                          <th>ใบงาน (10)</th>
-                          <th>คำแนะนำจากครู</th>
-                        </tr>
+                        <tr><th>วิชา / ครั้งที่</th><th>เช็คชื่อ</th><th>คะแนนสอบ (10)</th><th>ใบงาน (10)</th><th>คำแนะนำจากครู</th></tr>
                       </thead>
                       <tbody>
                         {studentResultData.records.map((r, i) => {
-                          const isPassed =
-                            r.quizPassed === true || r.quizPassed === 'ผ่าน' || Number(r.bestQuizScore) >= 6;
+                          const isPassed = r.quizPassed === true || r.quizPassed === 'ผ่าน' || Number(r.bestQuizScore) >= 6;
                           const assignScore = getRecordAssignmentScore(r);
                           return (
                             <tr key={getRecordTrashKey(r) + '_' + i}>
-                              <td>
-                                <strong>{r.lessonTitle}</strong>
-                                <br />
-                                <small>{r.session}</small>
-                              </td>
-                              <td>
-                                <i className="fa-solid fa-circle-check" style={{ color: 'var(--success)' }}></i> {r.attendedAt}
-                              </td>
-                              <td>
-                                {isPassed ? (
-                                  <span className="badge badge-pass">{r.bestQuizScore}/10 (ผ่าน)</span>
-                                ) : (
-                                  <span className="badge badge-fail">{r.bestQuizScore}/10 (ไม่ผ่าน)</span>
-                                )}
-                              </td>
-                              <td>
-                                {assignScore !== null ? (
-                                  <span className="badge badge-pass">{assignScore}/10 คะแนน</span>
-                                ) : (
-                                  <span className="badge badge-wait">รอครูตรวจ</span>
-                                )}
-                              </td>
-                              <td>
-                                {r.teacherFeedback ? (
-                                  <small style={{ color: 'var(--pastel-purple)' }}>{r.teacherFeedback}</small>
-                                ) : (
-                                  <small style={{ color: 'var(--text-muted)' }}>-</small>
-                                )}
-                              </td>
+                              <td><strong>{r.lessonTitle}</strong><br /><small>{r.session}</small></td>
+                              <td><i className="fa-solid fa-circle-check" style={{ color: 'var(--success)' }}></i> {r.attendedAt}</td>
+                              <td>{isPassed ? <span className="badge badge-pass">{r.bestQuizScore}/10 (ผ่าน)</span> : <span className="badge badge-fail">{r.bestQuizScore}/10 (ไม่ผ่าน)</span>}</td>
+                              <td>{assignScore !== null ? <span className="badge badge-pass">{assignScore}/10 คะแนน</span> : <span className="badge badge-wait">รอครูตรวจ</span>}</td>
+                              <td>{r.teacherFeedback ? <small style={{ color: 'var(--pastel-purple)' }}>{r.teacherFeedback}</small> : <small style={{ color: 'var(--text-muted)' }}>-</small>}</td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
                   </div>
-
                   <div style={{ marginTop: '26px', paddingTop: '16px', borderTop: '2px dashed var(--border-hairline)' }}>
-                    <h4 style={{ marginBottom: '10px', fontSize: '0.98rem', color: 'var(--pastel-purple)' }}>
-                      <i className="fa-solid fa-graduation-cap"></i> สรุปผลคะแนนรวมรายวิชา
-                    </h4>
+                    <h4 style={{ marginBottom: '10px', fontSize: '0.98rem', color: 'var(--pastel-purple)' }}><i className="fa-solid fa-graduation-cap"></i> สรุปผลคะแนนรวมรายวิชา</h4>
                     <div className="std-id-warning-box" style={{ marginBottom: '12px' }}>
                       <i className="fa-solid fa-circle-info" style={{ color: 'var(--warning)' }}></i>{' '}
                       <strong>หมายเหตุ:</strong> คะแนนด้านล่างเป็นคะแนนเก็บใบงานและแบบทดสอบ (เต็ม 40 คะแนน) ยังไม่รวมคะแนนเข้าเรียน 10 คะแนน สอบกลางภาค 10 คะแนน และสอบปลายภาค 40 คะแนน
                     </div>
-                    <p className="mobile-scroll-hint">
-                      <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
-                    </p>
+                    <p className="mobile-scroll-hint"><i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด</p>
                     <div className="table-container">
                       <table>
-                        <thead>
-                          <tr>
-                            <th>รหัสวิชา / รายวิชา</th>
-                            <th>คะแนนเก็บดิบ</th>
-                            <th>คะแนนรวมปลายภาค (40)</th>
-                            <th>ผลการประเมิน</th>
-                          </tr>
-                        </thead>
+                        <thead><tr><th>รหัสวิชา / รายวิชา</th><th>คะแนนเก็บดิบ</th><th>คะแนนรวมปลายภาค (40)</th><th>ผลการประเมิน</th></tr></thead>
                         <tbody>
                           {studentCourseSummaries.length === 0 ? (
-                            <tr>
-                              <td colSpan={4} style={{ textAlign: 'center', padding: '12px', color: 'var(--text-muted)' }}>
-                                ยังไม่มีข้อมูลวิชาที่เข้าเรียน
-                              </td>
-                            </tr>
+                            <tr><td colSpan={4} style={{ textAlign: 'center', padding: '12px', color: 'var(--text-muted)' }}>ยังไม่มีข้อมูลวิชาที่เข้าเรียน</td></tr>
                           ) : (
                             studentCourseSummaries.map((c) => (
                               <tr key={c.code}>
-                                <td>
-                                  <strong>{c.code}</strong>
-                                  <br />
-                                  <small style={{ color: 'var(--text-muted)' }}>{c.title}</small>
-                                </td>
+                                <td><strong>{c.code}</strong><br /><small style={{ color: 'var(--text-muted)' }}>{c.title}</small></td>
                                 <td>{c.rawScoreText}</td>
-                                <td>
-                                  <strong style={{ color: 'var(--pastel-purple)', fontSize: '1rem' }}>{c.finalScore40}</strong> / 40
-                                </td>
+                                <td><strong style={{ color: 'var(--pastel-purple)', fontSize: '1rem' }}>{c.finalScore40}</strong> / 40</td>
                                 <td>
                                   {c.passed ? (
-                                    <span style={{ color: 'var(--success)', fontWeight: 600 }}>
-                                      <i className="fa-solid fa-circle-check"></i> ผ่าน
-                                    </span>
+                                    <span style={{ color: 'var(--success)', fontWeight: 600 }}><i className="fa-solid fa-circle-check"></i> ผ่าน</span>
                                   ) : (
-                                    <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
-                                      <i className="fa-solid fa-circle-xmark"></i> ไม่ผ่าน
-                                    </span>
+                                    <span style={{ color: 'var(--danger)', fontWeight: 600 }}><i className="fa-solid fa-circle-xmark"></i> ไม่ผ่าน</span>
                                   )}
                                 </td>
                               </tr>
@@ -3853,41 +3311,21 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
-
-                    {/* กล่องสรุปเกณฑ์คะแนน 100 คะแนน และวิธีคิดคะแนนเก็บ 40 คะแนน (ภาคเรียนที่ 2/2569) */}
                     <div className="score-formula-card">
                       <div className="score-formula-header">
-                        <span>
-                          <i className="fa-solid fa-calculator" style={{ color: 'var(--pastel-purple)' }}></i> โครงสร้างคะแนน 100 คะแนน (ภาคเรียนที่ 2/2569)
-                        </span>
+                        <span><i className="fa-solid fa-calculator" style={{ color: 'var(--pastel-purple)' }}></i> โครงสร้างคะแนน 100 คะแนน (ภาคเรียนที่ 2/2569)</span>
                         <span className="badge badge-pass">รวมเต็ม 100 คะแนน</span>
                       </div>
-
                       <div className="score-breakdown-grid">
-                        <div className="score-pill-box pink">
-                          <span>สอบปลายภาค</span>
-                          <strong className="font-mono-num">40 คะแนน</strong>
-                        </div>
-                        <div className="score-pill-box teal">
-                          <span>สอบกลางภาค</span>
-                          <strong className="font-mono-num">10 คะแนน</strong>
-                        </div>
-                        <div className="score-pill-box purple">
-                          <span>เข้าเรียน</span>
-                          <strong className="font-mono-num">10 คะแนน</strong>
-                        </div>
-                        <div className="score-pill-box orange">
-                          <span>ใบงานและแบบทดสอบ</span>
-                          <strong className="font-mono-num">40 คะแนน</strong>
-                        </div>
+                        <div className="score-pill-box pink"><span>สอบปลายภาค</span><strong className="font-mono-num">40 คะแนน</strong></div>
+                        <div className="score-pill-box teal"><span>สอบกลางภาค</span><strong className="font-mono-num">10 คะแนน</strong></div>
+                        <div className="score-pill-box purple"><span>เข้าเรียน</span><strong className="font-mono-num">10 คะแนน</strong></div>
+                        <div className="score-pill-box orange"><span>ใบงานและแบบทดสอบ</span><strong className="font-mono-num">40 คะแนน</strong></div>
                       </div>
-
                       <div className="score-formula-explain">
                         <div>
                           <strong>วิธีคิดคะแนนเก็บ 40 คะแนน:</strong>{' '}
-                          <span className="font-mono-num" style={{ color: 'var(--pastel-purple-dark)', fontWeight: 600 }}>
-                            (คะแนนที่ได้จริง ÷ คะแนนดิบทั้งหมด) × 40
-                          </span>
+                          <span className="font-mono-num" style={{ color: 'var(--pastel-purple-dark)', fontWeight: 600 }}>(คะแนนที่ได้จริง ÷ คะแนนดิบทั้งหมด) × 40</span>
                         </div>
                         <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
                           • ส่งใบงานในคาบเรียน: 7–10 คะแนน | ส่งย้อนหลัง: 5–7 คะแนน (หากตอบไม่ถูกต้องคิดคะแนนตามจริง) | การขาดเรียนไม่นับเป็นการเข้าเรียน
@@ -3901,109 +3339,45 @@ export default function App() {
 
             {view === 'view-teacher-login' && (
               <div className="view-panel">
-                <span className="back-btn" onClick={() => navigate('view-home')}>
-                  <i className="fa-solid fa-arrow-left"></i> กลับหน้าแรก
-                </span>
+                <span className="back-btn" onClick={() => navigate('view-home')}><i className="fa-solid fa-arrow-left"></i> กลับหน้าแรก</span>
                 <div className="card" style={{ textAlign: 'center', maxWidth: '460px', margin: '0 auto' }}>
-                  <div
-                    style={{
-                      width: '54px',
-                      height: '54px',
-                      borderRadius: '16px',
-                      background: 'var(--pastel-purple-light)',
-                      color: 'var(--pastel-purple)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: '0 auto 12px',
-                      fontSize: '1.5rem',
-                    }}
-                  >
+                  <div style={{ width: '54px', height: '54px', borderRadius: '16px', background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', fontSize: '1.5rem' }}>
                     <i className="fa-solid fa-shield-halved"></i>
                   </div>
                   <h2 style={{ fontSize: '1.2rem', marginBottom: '6px' }}>ระบบจัดการศูนย์การเรียน (คุณครู)</h2>
-                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>
-                    ระบุรหัสผ่านประจำตัวเพื่อเข้าใช้งาน
-                  </p>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>ระบุรหัสผ่านประจำตัวเพื่อเข้าใช้งาน</p>
                   <div className="input-group">
                     <label>รหัสผ่านคุณครู</label>
-                    <input
-                      type="password"
-                      value={teacherPwd}
-                      onChange={(e) => setTeacherPwd(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') loginTeacher();
-                      }}
-                      placeholder="กรอกรหัสผ่านประจำตัวครู"
-                    />
+                    <input type="password" value={teacherPwd} onChange={(e) => setTeacherPwd(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loginTeacher(); }} placeholder="กรอกรหัสผ่านประจำตัวครู" />
                   </div>
-                  <button type="button" className="btn" onClick={loginTeacher}>
-                    เข้าสู่ระบบจัดการ
-                  </button>
+                  <button type="button" className="btn" onClick={loginTeacher}>เข้าสู่ระบบจัดการ</button>
                 </div>
               </div>
             )}
 
             {view === 'view-teacher-dashboard' && (
               <div className="view-panel">
-                <span className="back-btn" onClick={() => navigate('view-home')}>
-                  <i className="fa-solid fa-arrow-left"></i> ออกจากระบบครู
-                </span>
+                <span className="back-btn" onClick={() => navigate('view-home')}><i className="fa-solid fa-arrow-left"></i> ออกจากระบบครู</span>
                 <div className="card">
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '10px',
-                      marginBottom: '10px',
-                    }}
-                  >
-                    <h2 style={{ color: 'var(--pastel-purple)', fontSize: '1.22rem' }}>
-                      <i className="fa-solid fa-gauge"></i> แผงควบคุมระบบคลาวด์
-                    </h2>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
+                    <h2 style={{ color: 'var(--pastel-purple)', fontSize: '1.22rem' }}><i className="fa-solid fa-gauge"></i> แผงควบคุมระบบคลาวด์</h2>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: '#0F172A', color: '#38BDF8' }}
-                        onClick={() => setRosterModalOpen(true)}
-                      >
-                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / ตรวจส่งงาน ({roster.length})
+                      <button type="button" className="btn btn-sm" style={{ background: '#0F172A', color: '#38BDF8' }} onClick={() => setRosterModalOpen(true)}>
+                        <i className="fa-solid fa-clipboard-user"></i> รายชื่อเทอม / เชื่อมโยงใบงาน ({roster.length})
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: 'var(--warning)', color: 'white' }}
-                        onClick={() => setUngradedOpen(true)}
-                      >
+                      <button type="button" className="btn btn-sm" style={{ background: 'var(--warning)', color: 'white' }} onClick={() => setUngradedOpen(true)}>
                         <i className="fa-solid fa-clipboard-list"></i> งานรอตรวจ / ให้ AI ช่วยตรวจ ({ungradedCount})
                       </button>
                       <button type="button" className="btn btn-sm" onClick={() => setCmsModalOpen(true)}>
                         <i className="fa-solid fa-sliders"></i> จัดการบทเรียน / เกม / คีย์เวิร์ด AI
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline"
-                        style={{ borderColor: '#F5CBD6', color: '#9F1239' }}
-                        onClick={() => setTrashModalOpen(true)}
-                      >
+                      <button type="button" className="btn btn-sm btn-outline" style={{ borderColor: '#F5CBD6', color: '#9F1239' }} onClick={() => setTrashModalOpen(true)}>
                         <i className="fa-solid fa-trash-can"></i> ถังขยะ ({trashItems.length})
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: 'var(--success)' }}
-                        onClick={openAttendanceModal}
-                      >
+                      <button type="button" className="btn btn-sm" style={{ background: 'var(--success)' }} onClick={openAttendanceModal}>
                         <i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียน
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline"
-                        onClick={() => openInClassModal(false)}
-                      >
+                      <button type="button" className="btn btn-sm btn-outline" onClick={() => openInClassModal(false)}>
                         <i className="fa-solid fa-file-excel"></i> คะแนนในชั้นเรียน / นำเข้า Excel
                       </button>
                       <button type="button" className="btn btn-sm btn-outline" onClick={() => syncFromCloud(true)}>
@@ -4030,97 +3404,52 @@ export default function App() {
                                 showNotice('เปิดเว็บไซต์ให้นักศึกษาเข้าใช้งานตามปกติแล้ว');
                               },
                             });
-                          } else {
-                            setMaintPromptOpen(true);
-                          }
+                          } else setMaintPromptOpen(true);
                         }}
                       >
-                        {maintenance.enabled ? (
-                          <>
-                            <i className="fa-solid fa-circle-check"></i> เปิดใช้งานเว็บตามปกติ
-                          </>
-                        ) : (
-                          <>
-                            <i className="fa-solid fa-screwdriver-wrench"></i> ปิดปรับปรุงเว็บ
-                          </>
-                        )}
+                        {maintenance.enabled ? <><i className="fa-solid fa-circle-check"></i> เปิดใช้งานเว็บตามปกติ</> : <><i className="fa-solid fa-screwdriver-wrench"></i> ปิดปรับปรุงเว็บ</>}
                       </button>
                     </div>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>
-                    นำเข้ารายชื่อประจำเทอม (เพิ่ม/ลดคอลัมน์เองได้) เชื่อมตรวจส่งงานด้วยรหัสนักศึกษา และครูกำหนดสถานะเอง เช็คชื่อ ตรวจใบงานด้วย AI นำเข้าคะแนนจาก Excel และจัดการเนื้อหา/เกมได้จากหน้านี้ทั้งหมด
+                    นำเข้ารายชื่อประจำเทอม เชื่อมโยงใบงาน (พร้อมระบบสแกนชื่อกันเด็กกรอกรหัสผิด) ล็อคระดับชั้น ม.ต้น/ม.ปลาย อัตโนมัติ เช็คชื่อ ตรวจใบงานด้วย AI และจัดการเนื้อหาได้จากหน้านี้ทั้งหมด
                   </p>
-
                   <div className="teacher-metrics-grid">
                     <div className="teacher-metric-box">
                       <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>รายการส่งงานทั้งหมด (ไม่รวมถังขยะ)</p>
-                      <p className="font-mono-num" style={{ fontSize: '1.55rem', fontWeight: 700, color: 'var(--text-dark)', marginTop: '4px' }}>
-                        {validRecords.length}
-                      </p>
+                      <p className="font-mono-num" style={{ fontSize: '1.55rem', fontWeight: 700, color: 'var(--text-dark)', marginTop: '4px' }}>{validRecords.length}</p>
                     </div>
                     <div className="teacher-metric-box pink">
                       <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>ใบงานที่รอครูตรวจ</p>
-                      <p className="font-mono-num" style={{ fontSize: '1.55rem', fontWeight: 700, color: '#B45309', marginTop: '4px' }}>
-                        {ungradedCount}
-                      </p>
+                      <p className="font-mono-num" style={{ fontSize: '1.55rem', fontWeight: 700, color: '#B45309', marginTop: '4px' }}>{ungradedCount}</p>
                     </div>
                     <div className="teacher-metric-box purple">
                       <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>สถานะเว็บไซต์</p>
-                      <p
-                        style={{
-                          fontSize: '0.98rem',
-                          fontWeight: 600,
-                          color: maintenance.enabled ? '#BE123C' : 'var(--success)',
-                          marginTop: '6px',
-                        }}
-                      >
-                        {maintenance.enabled ? (
-                          <>
-                            <i className="fa-solid fa-lock"></i> ปิดปรับปรุง (ล็อคหน้าแรก)
-                          </>
-                        ) : (
-                          <>
-                            <i className="fa-solid fa-circle-check"></i> เปิดใช้งานปกติ
-                          </>
-                        )}
+                      <p style={{ fontSize: '0.98rem', fontWeight: 600, color: maintenance.enabled ? '#BE123C' : 'var(--success)', marginTop: '6px' }}>
+                        {maintenance.enabled ? <><i className="fa-solid fa-lock"></i> ปิดปรับปรุง (ล็อคหน้าแรก)</> : <><i className="fa-solid fa-circle-check"></i> เปิดใช้งานปกติ</>}
                       </p>
                     </div>
                   </div>
-
                   <div className="teacher-filter-grid">
                     <div>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
-                        ระดับชั้น:
-                      </label>
-                      <select
-                        value={filterLevel}
-                        onChange={(e) => {
-                          setFilterLevel(e.target.value);
-                          setFilterSession('all');
-                        }}
-                      >
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>ระดับชั้น:</label>
+                      <select value={filterLevel} onChange={(e) => { setFilterLevel(e.target.value); setFilterSession('all'); }}>
                         <option value="all">-- ทุกระดับชั้น --</option>
                         <option value="m-ton">มัธยมศึกษาตอนต้น</option>
                         <option value="m-ปลาย">มัธยมศึกษาตอนปลาย</option>
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
-                        รายวิชาและครั้งที่:
-                      </label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>รายวิชาและครั้งที่:</label>
                       <select value={filterSession} onChange={(e) => setFilterSession(e.target.value)}>
                         <option value="all">-- ทุกรายวิชา/ครั้งที่ --</option>
                         {teacherFilterSessions.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.code} - {l.session}: {l.title}
-                          </option>
+                          <option key={l.id} value={l.id}>{l.code} - {l.session}: {l.title}</option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
-                        สถานะการตรวจ:
-                      </label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>สถานะการตรวจ:</label>
                       <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
                         <option value="all">-- ทั้งหมด --</option>
                         <option value="ungraded">⏳ รอตรวจ (ยังไม่ได้ตรวจ)</option>
@@ -4130,72 +3459,27 @@ export default function App() {
                       </select>
                     </div>
                   </div>
-
                   {invalidIdCount > 0 && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '8px',
-                        padding: '10px 14px',
-                        borderRadius: '12px',
-                        background: '#FFF7ED',
-                        border: '1px solid #FDBA74',
-                        color: '#9A3412',
-                        fontSize: '0.82rem',
-                        marginBottom: '12px',
-                      }}
-                    >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '10px 14px', borderRadius: '12px', background: '#FFF7ED', border: '1px solid #FDBA74', color: '#9A3412', fontSize: '0.82rem', marginBottom: '12px' }}>
                       <span>
-                        <i className="fa-solid fa-triangle-exclamation"></i>{' '}
-                        พบข้อมูลนักศึกษารหัสเก่า/ผิดรูปแบบ (ยังไม่ตรง 6xxxxxxxxx) จำนวน <strong>{invalidIdCount}</strong> รายการ — ครูสามารถกดปุ่ม <strong>&ldquo;แก้รหัส&rdquo;</strong> เพื่อย้ายคะแนนและใบงานเดิมทั้งหมดไปรหัสใหม่ได้โดยข้อมูลไม่หาย
+                        <i className="fa-solid fa-triangle-exclamation"></i> พบข้อมูลนักศึกษารหัสเก่า/ผิดรูปแบบ (ยังไม่ตรง 6xxxxxxxxx) จำนวน <strong>{invalidIdCount}</strong> รายการ — ครูสามารถกดปุ่ม <strong>&ldquo;แก้รหัส&rdquo;</strong> เพื่อย้ายคะแนนและใบงานเดิมทั้งหมดไปรหัสใหม่ได้โดยข้อมูลไม่หาย
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        style={{ background: filterStatus === 'invalid_id' ? 'var(--pastel-purple)' : '#EA580C' }}
-                        onClick={() => setFilterStatus(filterStatus === 'invalid_id' ? 'all' : 'invalid_id')}
-                      >
+                      <button type="button" className="btn btn-xs" style={{ background: filterStatus === 'invalid_id' ? 'var(--pastel-purple)' : '#EA580C' }} onClick={() => setFilterStatus(filterStatus === 'invalid_id' ? 'all' : 'invalid_id')}>
                         {filterStatus === 'invalid_id' ? 'แสดงทั้งหมด' : `กรองดูเฉพาะรหัสเก่า (${invalidIdCount})`}
                       </button>
                     </div>
                   )}
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '10px',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: '10px',
-                    }}
-                  >
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
                     <input
                       type="text"
                       value={teacherSearch}
                       onChange={(e) => setTeacherSearch(e.target.value)}
                       placeholder="ค้นหารหัส / ชื่อนักศึกษา (เช่น 12345, ตัวเทส, รหัสผิด)..."
-                      style={{
-                        flex: '1 1 260px',
-                        padding: '9px 12px',
-                        borderRadius: '11px',
-                        border: '1px solid var(--border-soft)',
-                        fontSize: '0.86rem',
-                        background: 'white',
-                      }}
+                      style={{ flex: '1 1 260px', padding: '9px 12px', borderRadius: '11px', border: '1px solid var(--border-soft)', fontSize: '0.86rem', background: 'white' }}
                     />
                     {selectedTrashKeys.length > 0 && (
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ background: 'var(--pastel-purple)' }}
-                          disabled={selectedAiBusy}
-                          onClick={runAiGradeForSelectedRows}
-                        >
+                        <button type="button" className="btn btn-sm" style={{ background: 'var(--pastel-purple)' }} disabled={selectedAiBusy} onClick={runAiGradeForSelectedRows}>
                           <i className="fa-solid fa-wand-magic-sparkles"></i> ให้ AI ช่วยตรวจ / ตรวจใหม่ที่เลือก ({selectedTrashKeys.length})
                         </button>
                         <button
@@ -4203,9 +3487,7 @@ export default function App() {
                           className="btn btn-sm"
                           style={{ background: 'var(--danger)' }}
                           onClick={() => {
-                            const targets = filteredTeacherRecords.filter((r) =>
-                              selectedTrashKeys.includes(getRecordTrashKey(r))
-                            );
+                            const targets = filteredTeacherRecords.filter((r) => selectedTrashKeys.includes(getRecordTrashKey(r)));
                             setConfirmDialog({
                               title: 'ย้ายรายการที่เลือกไปถังขยะ',
                               message: `ต้องการย้ายข้อมูลที่เลือกจำนวน ${targets.length} รายการลงในถังขยะใช่หรือไม่? (ยังสามารถกู้คืนได้จากปุ่ม "ถังขยะ")`,
@@ -4220,10 +3502,7 @@ export default function App() {
                       </div>
                     )}
                   </div>
-
-                  <p className="mobile-scroll-hint">
-                    <i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด
-                  </p>
+                  <p className="mobile-scroll-hint"><i className="fa-solid fa-arrows-left-right"></i> ปัดซ้าย-ขวาบนตารางเพื่อดูข้อมูลทั้งหมด</p>
                   <div className="table-container">
                     <table>
                       <thead>
@@ -4231,16 +3510,10 @@ export default function App() {
                           <th style={{ width: '34px' }}>
                             <input
                               type="checkbox"
-                              checked={
-                                filteredTeacherRecords.length > 0 &&
-                                filteredTeacherRecords.every((r) => selectedTrashKeys.includes(getRecordTrashKey(r)))
-                              }
+                              checked={filteredTeacherRecords.length > 0 && filteredTeacherRecords.every((r) => selectedTrashKeys.includes(getRecordTrashKey(r)))}
                               onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedTrashKeys(filteredTeacherRecords.map((r) => getRecordTrashKey(r)));
-                                } else {
-                                  setSelectedTrashKeys([]);
-                                }
+                                if (e.target.checked) setSelectedTrashKeys(filteredTeacherRecords.map((r) => getRecordTrashKey(r)));
+                                else setSelectedTrashKeys([]);
                               }}
                             />
                           </th>
@@ -4256,18 +3529,13 @@ export default function App() {
                       </thead>
                       <tbody>
                         {filteredTeacherRecords.length === 0 ? (
-                          <tr>
-                            <td colSpan={9} style={{ textAlign: 'center', padding: '15px', color: 'var(--text-muted)' }}>
-                              ไม่พบรายการตามเงื่อนไขที่เลือก
-                            </td>
-                          </tr>
+                          <tr><td colSpan={9} style={{ textAlign: 'center', padding: '15px', color: 'var(--text-muted)' }}>ไม่พบรายการตามเงื่อนไขที่เลือก</td></tr>
                         ) : (
                           filteredTeacherRecords.map((r, idx) => {
                             const key = getRecordTrashKey(r);
                             const stdId = r.stdId || r.stdid || '-';
                             const stdName = r.stdName || r.stdname || 'ไม่ระบุชื่อ';
-                            const bestQuizScore =
-                              r.bestQuizScore !== undefined && String(r.bestQuizScore) !== '' ? r.bestQuizScore : 0;
+                            const bestQuizScore = r.bestQuizScore !== undefined && String(r.bestQuizScore) !== '' ? r.bestQuizScore : 0;
                             const assignScore = getRecordAssignmentScore(r);
                             const total = Number(bestQuizScore) + (assignScore !== null ? assignScore : 0);
                             const hasAnswers = hasStudentSubmittedAssignment(r);
@@ -4280,87 +3548,46 @@ export default function App() {
                                     type="checkbox"
                                     checked={selectedTrashKeys.includes(key)}
                                     onChange={(e) => {
-                                      if (e.target.checked) {
-                                        setSelectedTrashKeys((prev) => Array.from(new Set([...prev, key])));
-                                      } else {
-                                        setSelectedTrashKeys((prev) => prev.filter((k) => k !== key));
-                                      }
+                                      if (e.target.checked) setSelectedTrashKeys((prev) => Array.from(new Set([...prev, key])));
+                                      else setSelectedTrashKeys((prev) => prev.filter((k) => k !== key));
                                     }}
                                   />
                                 </td>
                                 <td>
                                   <strong>{stdId}</strong>{' '}
-                                  {invalidIdFlag && (
-                                    <span
-                                      className="badge badge-fail"
-                                      style={{ fontSize: '0.66rem', padding: '1px 6px' }}
-                                      title="รหัสไม่ตรงรูปแบบ 6xxxxxxxxx (10 หลัก)"
-                                    >
-                                      รหัสเก่า/ผิดรูป
-                                    </span>
-                                  )}
-                                  <br />
-                                  <small>{stdName}</small>
+                                  {invalidIdFlag && <span className="badge badge-fail" style={{ fontSize: '0.66rem', padding: '1px 6px' }} title="รหัสไม่ตรงรูปแบบ 6xxxxxxxxx (10 หลัก)">รหัสเก่า/ผิดรูป</span>}
+                                  <br /><small>{stdName}</small>
                                 </td>
                                 <td>
-                                  <span
-                                    className="badge"
-                                    style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}
-                                  >
-                                    {r.session || '-'}
-                                  </span>
-                                  <br />
-                                  <small>{r.lessonTitle || r.lessontitle || '-'}</small>
+                                  <span className="badge" style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}>{r.session || '-'}</span>
+                                  <br /><small>{r.lessonTitle || r.lessontitle || '-'}</small>
                                 </td>
-                                <td>
-                                  <small>{r.attendedAt || r.attendedat || '-'}</small>
-                                </td>
-                                <td>
-                                  <strong>{bestQuizScore}</strong>/10
-                                </td>
+                                <td><small>{r.attendedAt || r.attendedat || '-'}</small></td>
+                                <td><strong>{bestQuizScore}</strong>/10</td>
                                 <td>{assignScore !== null ? <><strong>{assignScore}</strong>/10</> : '-'}</td>
-                                <td>
-                                  <strong style={{ color: 'var(--pastel-purple)' }}>{total}</strong>/20
-                                </td>
+                                <td><strong style={{ color: 'var(--pastel-purple)' }}>{total}</strong>/20</td>
                                 <td>
                                   {!hasAnswers && assignScore === null ? (
                                     <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>ยังไม่ส่งงาน</span>
                                   ) : assignScore === null ? (
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm"
-                                      style={{ background: 'var(--warning)', color: 'white' }}
-                                      onClick={() => openGradingModal(r)}
-                                    >
+                                    <button type="button" className="btn btn-sm" style={{ background: 'var(--warning)', color: 'white' }} onClick={() => openGradingModal(r)}>
                                       <i className="fa-solid fa-pen"></i> รอตรวจ
                                     </button>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm"
-                                      style={{ background: 'var(--pastel-purple)' }}
-                                      onClick={() => openGradingModal(r)}
-                                    >
+                                    <button type="button" className="btn btn-sm" style={{ background: 'var(--pastel-purple)' }} onClick={() => openGradingModal(r)}>
                                       <i className="fa-solid fa-check"></i> ตรวจแล้ว ({assignScore})
                                     </button>
                                   )}
                                 </td>
                                 <td>
                                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                    <button
-                                      type="button"
-                                      className="btn btn-xs"
-                                      style={{ background: invalidIdFlag ? '#EA580C' : 'var(--pastel-purple)' }}
-                                      title="แก้ไขรหัสนักศึกษา/ชื่อ และย้ายคะแนน+ใบงานเดิมทั้งหมดโดยข้อมูลไม่หาย"
-                                      onClick={() => openEditStudentModal(r)}
-                                    >
+                                    <button type="button" className="btn btn-xs" style={{ background: invalidIdFlag ? '#EA580C' : 'var(--pastel-purple)' }} onClick={() => openEditStudentModal(r)}>
                                       <i className="fa-solid fa-user-pen"></i> แก้รหัส
                                     </button>
                                     <button
                                       type="button"
                                       className="btn btn-xs"
                                       style={{ background: 'var(--danger)' }}
-                                      title="ย้ายข้อมูลนี้ลงถังขยะ (กู้คืนได้)"
                                       onClick={() =>
                                         setConfirmDialog({
                                           title: 'ย้ายข้อมูลไปถังขยะ',
@@ -4389,7 +3616,6 @@ export default function App() {
 
           <footer>ศูนย์การเรียนชุมชน · ปีการศึกษา 2569 ภาคเรียนที่ 2</footer>
 
-          {/* MODAL: ROSTER & MISSING WORK (MANUAL STATUS BY TEACHER) */}
           <RosterReportModal
             isOpen={rosterModalOpen}
             onClose={() => setRosterModalOpen(false)}
@@ -4398,227 +3624,92 @@ export default function App() {
             roster={roster}
             rosterColumns={rosterColumns}
             onSaveRoster={handleSaveRoster}
+            onRefreshCloud={async () => { await syncFromCloud(false); }}
+            onMergeWrongIdRecords={handleMergeWrongIdFromRoster}
             onAlert={showNotice}
           />
 
-          {/* MODAL: GRADING + AI (LOCKED) */}
           {gradingRecord && (
             <div className="modal active">
               <div className="modal-content" onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
-                    <i className="fa-solid fa-pen-to-square"></i> ตรวจและให้คะแนนใบงาน
-                  </h3>
-                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setGradingRecord(null)}>
-                    <i className="fa-solid fa-xmark"></i> ปิด
-                  </button>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}><i className="fa-solid fa-pen-to-square"></i> ตรวจและให้คะแนนใบงาน</h3>
+                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setGradingRecord(null)}><i className="fa-solid fa-xmark"></i> ปิด</button>
                 </div>
                 <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                   ผู้เรียน: {gradingRecord.stdName} ({gradingRecord.stdId}) - {gradingRecord.lessonTitle} {gradingRecord.session}
                 </p>
-
                 <div style={{ marginBottom: '12px' }}>
                   {(() => {
                     const lesson = findLessonById(gradingRecord.lessonId || gradingRecord.lessonid);
                     const tasks = lesson ? lesson.assignmentTasks || [] : [];
                     let ansObj: unknown = gradingRecord.assignmentAnswers || gradingRecord.assignmentanswers || {};
                     if (typeof ansObj === 'string' && ansObj.startsWith('{')) {
-                      try {
-                        ansObj = JSON.parse(ansObj);
-                      } catch {
-                        // ignore
-                      }
+                      try { ansObj = JSON.parse(ansObj); } catch { /* ignore */ }
                     }
-                    if (tasks.length === 0) {
-                      return <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>(ไม่มีคำตอบในใบงาน)</p>;
-                    }
+                    if (tasks.length === 0) return <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>(ไม่มีคำตอบในใบงาน)</p>;
                     return tasks.map((taskText, idx) => {
-                      const ans =
-                        typeof ansObj === 'object' && ansObj !== null
-                          ? String((ansObj as Record<string, unknown>)[idx] ?? '(ยังไม่ได้ตอบข้อนี้)')
-                          : String(ansObj || '(ยังไม่ได้ตอบข้อนี้)');
+                      const ans = typeof ansObj === 'object' && ansObj !== null ? String((ansObj as Record<string, unknown>)[idx] ?? '(ยังไม่ได้ตอบข้อนี้)') : String(ansObj || '(ยังไม่ได้ตอบข้อนี้)');
                       return (
-                        <div
-                          key={idx}
-                          style={{
-                            background: '#FFF8F2',
-                            border: '1px solid var(--border-hairline)',
-                            borderRadius: '10px',
-                            padding: '10px',
-                            marginBottom: '8px',
-                            fontSize: '0.88rem',
-                          }}
-                        >
-                          <strong style={{ color: 'var(--pastel-purple)' }}>
-                            <i className="fa-solid fa-angle-right"></i> {taskText}
-                          </strong>
-                          <p
-                            style={{
-                              marginTop: '5px',
-                              color: 'var(--text-dark)',
-                              whiteSpace: 'pre-wrap',
-                              background: '#fff',
-                              padding: '8px 10px',
-                              borderRadius: '8px',
-                              border: '1px solid var(--border-hairline)',
-                            }}
-                          >
-                            {ans}
-                          </p>
+                        <div key={idx} style={{ background: '#FFF8F2', border: '1px solid var(--border-hairline)', borderRadius: '10px', padding: '10px', marginBottom: '8px', fontSize: '0.88rem' }}>
+                          <strong style={{ color: 'var(--pastel-purple)' }}><i className="fa-solid fa-angle-right"></i> {taskText}</strong>
+                          <p style={{ marginTop: '5px', color: 'var(--text-dark)', whiteSpace: 'pre-wrap', background: '#fff', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-hairline)' }}>{ans}</p>
                         </div>
                       );
                     });
                   })()}
                 </div>
-
-                <div
-                  style={{
-                    background: '#FAF5FF',
-                    border: '1px solid var(--border-soft)',
-                    borderRadius: '12px',
-                    padding: '12px',
-                    marginBottom: '12px',
-                  }}
-                >
+                <div style={{ background: '#FAF5FF', border: '1px solid var(--border-soft)', borderRadius: '12px', padding: '12px', marginBottom: '12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--pastel-purple)' }}>
-                      <i className="fa-solid fa-wand-magic-sparkles"></i> ผู้ช่วย AI วิเคราะห์คำตอบและคีย์เวิร์ด
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-xs"
-                      disabled={aiGradeBusy}
-                      onClick={runAiGradeForCurrentModal}
-                    >
-                      {aiGradeBusy ? (
-                        <>
-                          <i className="fa-solid fa-spinner fa-spin"></i> กำลังวิเคราะห์...
-                        </>
-                      ) : (
-                        <>
-                          <i className="fa-solid fa-robot"></i> ให้ AI วิเคราะห์ &amp; เติมคะแนนแนะนำ
-                        </>
-                      )}
+                    <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--pastel-purple)' }}><i className="fa-solid fa-wand-magic-sparkles"></i> ผู้ช่วย AI วิเคราะห์คำตอบและคีย์เวิร์ด</span>
+                    <button type="button" className="btn btn-xs" disabled={aiGradeBusy} onClick={runAiGradeForCurrentModal}>
+                      {aiGradeBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังวิเคราะห์...</> : <><i className="fa-solid fa-robot"></i> ให้ AI วิเคราะห์ &amp; เติมคะแนนแนะนำ</>}
                     </button>
                   </div>
-
                   {aiGradePreview && (
                     <div style={{ marginTop: '10px', fontSize: '0.82rem', lineHeight: 1.55 }}>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' }}>
-                        <span className="badge badge-pass">
-                          {aiGradePreview.mode === 'ai-hybrid' ? 'โหมด Gemini AI + คีย์เวิร์ด' : 'โหมดคีย์เวิร์ดอัตโนมัติ'}
-                        </span>
+                        <span className="badge badge-pass">{aiGradePreview.mode === 'ai-hybrid' ? 'โหมด Gemini AI + คีย์เวิร์ด' : 'โหมดคีย์เวิร์ดอัตโนมัติ'}</span>
                         <span className={`badge ${aiGradePreview.submissionTiming === 'late' ? 'badge-wait' : 'badge-pass'}`}>
-                          {aiGradePreview.submissionTiming === 'late'
-                            ? 'ส่งย้อนหลัง (เกณฑ์ 5-7 คะแนน)'
-                            : aiGradePreview.submissionTiming === 'on-time'
-                              ? 'ส่งตามกำหนด (เกณฑ์ 7-10 คะแนน)'
-                              : 'ไม่ระบุวันส่ง (คิดตามจริง 0-10)'}
+                          {aiGradePreview.submissionTiming === 'late' ? 'ส่งย้อนหลัง (เกณฑ์ 5-7 คะแนน)' : aiGradePreview.submissionTiming === 'on-time' ? 'ส่งตามกำหนด (เกณฑ์ 7-10 คะแนน)' : 'ไม่ระบุวันส่ง (คิดตามจริง 0-10)'}
                         </span>
-                        <span
-                          className="badge"
-                          style={{ background: 'white', border: '1px solid var(--border-soft)', color: 'var(--pastel-purple)' }}
-                        >
-                          คะแนนแนะนำ: {aiGradePreview.score}/10
-                        </span>
+                        <span className="badge" style={{ background: 'white', border: '1px solid var(--border-soft)', color: 'var(--pastel-purple)' }}>คะแนนแนะนำ: {aiGradePreview.score}/10</span>
                       </div>
-
-                      {aiGradePreview.note && (
-                        <div style={{ color: '#8C5319', fontSize: '0.76rem', marginBottom: '6px' }}>
-                          <i className="fa-solid fa-circle-info"></i> {aiGradePreview.note}
-                        </div>
-                      )}
-
-                      {aiGradePreview.matchedKeywords.length > 0 && (
-                        <div style={{ marginBottom: '4px' }}>
-                          <strong style={{ color: 'var(--success)' }}>✓ พบคีย์เวิร์ด:</strong>{' '}
-                          {aiGradePreview.matchedKeywords.join(', ')}
-                        </div>
-                      )}
-                      {aiGradePreview.missingKeywords.length > 0 && (
-                        <div>
-                          <strong style={{ color: '#BE123C' }}>! ประเด็นที่ยังขาด:</strong>{' '}
-                          {aiGradePreview.missingKeywords.join(', ')}
-                        </div>
-                      )}
+                      {aiGradePreview.note && <div style={{ color: '#8C5319', fontSize: '0.76rem', marginBottom: '6px' }}><i className="fa-solid fa-circle-info"></i> {aiGradePreview.note}</div>}
+                      {aiGradePreview.matchedKeywords.length > 0 && <div style={{ marginBottom: '4px' }}><strong style={{ color: 'var(--success)' }}>✓ พบคีย์เวิร์ด:</strong> {aiGradePreview.matchedKeywords.join(', ')}</div>}
+                      {aiGradePreview.missingKeywords.length > 0 && <div><strong style={{ color: '#BE123C' }}>! ประเด็นที่ยังขาด:</strong> {aiGradePreview.missingKeywords.join(', ')}</div>}
                     </div>
                   )}
                 </div>
-
                 <div className="input-group">
                   <label>คะแนนใบงาน (เต็ม 10 คะแนน)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={gradeScoreInput}
-                    onChange={(e) => setGradeScoreInput(e.target.value)}
-                    placeholder="0 - 10"
-                  />
+                  <input type="number" min={0} max={10} step={0.5} value={gradeScoreInput} onChange={(e) => setGradeScoreInput(e.target.value)} placeholder="0 - 10" />
                 </div>
                 <div className="input-group">
                   <label>คำแนะนำ / ข้อเสนอแนะของคุณครู</label>
-                  <textarea
-                    rows={3}
-                    value={gradeFeedbackInput}
-                    onChange={(e) => setGradeFeedbackInput(e.target.value)}
-                    placeholder="เขียนคำแนะนำ..."
-                  />
+                  <textarea rows={3} value={gradeFeedbackInput} onChange={(e) => setGradeFeedbackInput(e.target.value)} placeholder="เขียนคำแนะนำ..." />
                 </div>
                 <div className="modal-actions-row">
-                  <button type="button" className="btn btn-secondary" onClick={() => setGradingRecord(null)}>
-                    ยกเลิก
-                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setGradingRecord(null)}>ยกเลิก</button>
                   <button type="button" className="btn" disabled={gradeBusy} onClick={saveAssignmentGrade}>
-                    {gradeBusy ? (
-                      <>
-                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลงชีต...
-                      </>
-                    ) : (
-                      'บันทึกผลการตรวจ'
-                    )}
+                    {gradeBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลงชีต...</> : 'บันทึกผลการตรวจ'}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* MODAL: UNGRADED LIST + BATCH AI (LOCKED) */}
           {ungradedOpen && (
             <div className="modal active">
               <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: '8px',
-                    flexWrap: 'wrap',
-                    gap: '8px',
-                  }}
-                >
-                  <h3 style={{ color: 'var(--pastel-purple)' }}>
-                    <i className="fa-solid fa-clipboard-question"></i> งานที่ยังไม่ได้ตรวจ ({ungradedList.length})
-                  </h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)' }}><i className="fa-solid fa-clipboard-question"></i> งานที่ยังไม่ได้ตรวจ ({ungradedList.length})</h3>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={batchGradingBusy || ungradedList.length === 0}
-                      onClick={runBatchAiGradeUngraded}
-                    >
-                      <i className={`fa-solid ${batchGradingBusy ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>{' '}
-                      AI ช่วยตรวจทั้งหมด ({ungradedList.length})
+                    <button type="button" className="btn btn-sm" disabled={batchGradingBusy || ungradedList.length === 0} onClick={runBatchAiGradeUngraded}>
+                      <i className={`fa-solid ${batchGradingBusy ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i> AI ช่วยตรวจทั้งหมด ({ungradedList.length})
                     </button>
                     {Object.keys(batchSuggestions).length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: 'var(--success)' }}
-                        disabled={batchGradingBusy}
-                        onClick={applyAllBatchAiGrades}
-                      >
+                      <button type="button" className="btn btn-sm" style={{ background: 'var(--success)' }} disabled={batchGradingBusy} onClick={applyAllBatchAiGrades}>
                         <i className="fa-solid fa-check-double"></i> อนุมัติและบันทึกผล AI ({Object.keys(batchSuggestions).length})
                       </button>
                     )}
@@ -4630,99 +3721,38 @@ export default function App() {
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
                   แสดงเฉพาะนักศึกษาที่ส่งคำตอบใบงานแล้ว และรอคุณครูให้คะแนน (กด &ldquo;AI ช่วยตรวจทั้งหมด&rdquo; เพื่อให้ AI เสนอคะแนนและคำแนะนำก่อนกดอนุมัติได้เลยครับ)
                 </p>
-
                 {batchProgressText && (
-                  <div
-                    style={{
-                      background: '#FAF5FF',
-                      border: '1px solid var(--border-soft)',
-                      padding: '8px 12px',
-                      borderRadius: '10px',
-                      fontSize: '0.82rem',
-                      color: 'var(--pastel-purple)',
-                      marginBottom: '10px',
-                    }}
-                  >
+                  <div style={{ background: '#FAF5FF', border: '1px solid var(--border-soft)', padding: '8px 12px', borderRadius: '10px', fontSize: '0.82rem', color: 'var(--pastel-purple)', marginBottom: '10px' }}>
                     <i className="fa-solid fa-spinner fa-spin"></i> {batchProgressText}
                   </div>
                 )}
-
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
-                  <select
-                    value={ungradedLevel}
-                    onChange={(e) => setUngradedLevel(e.target.value)}
-                    style={{
-                      padding: '9px 10px',
-                      border: '1px solid var(--border-soft)',
-                      borderRadius: '10px',
-                      fontSize: '0.85rem',
-                      background: 'white',
-                    }}
-                  >
+                  <select value={ungradedLevel} onChange={(e) => setUngradedLevel(e.target.value)} style={{ padding: '9px 10px', border: '1px solid var(--border-soft)', borderRadius: '10px', fontSize: '0.85rem', background: 'white' }}>
                     <option value="all">-- ทุกระดับชั้น --</option>
                     <option value="m-ton">มัธยมศึกษาตอนต้น</option>
                     <option value="m-ปลาย">มัธยมศึกษาตอนปลาย</option>
                   </select>
-                  <select
-                    value={ungradedCourse}
-                    onChange={(e) => setUngradedCourse(e.target.value)}
-                    style={{
-                      padding: '9px 10px',
-                      border: '1px solid var(--border-soft)',
-                      borderRadius: '10px',
-                      fontSize: '0.85rem',
-                      background: 'white',
-                    }}
-                  >
+                  <select value={ungradedCourse} onChange={(e) => setUngradedCourse(e.target.value)} style={{ padding: '9px 10px', border: '1px solid var(--border-soft)', borderRadius: '10px', fontSize: '0.85rem', background: 'white' }}>
                     <option value="all">-- ทุกรายวิชา --</option>
                     {allUniqueCourseCodes.map(([code, title]) => (
-                      <option key={code} value={code}>
-                        {code} - {title}
-                      </option>
+                      <option key={code} value={code}>{code} - {title}</option>
                     ))}
                   </select>
                 </div>
-
                 <div className="table-container" style={{ maxHeight: '360px', overflowY: 'auto' }}>
                   <table>
-                    <thead>
-                      <tr>
-                        <th>รหัส / ผู้เรียน</th>
-                        <th>วิชา / ครั้งที่</th>
-                        <th>ส่งเมื่อ</th>
-                        <th>จัดการ / ผลวิเคราะห์ AI</th>
-                      </tr>
-                    </thead>
+                    <thead><tr><th>รหัส / ผู้เรียน</th><th>วิชา / ครั้งที่</th><th>ส่งเมื่อ</th><th>จัดการ / ผลวิเคราะห์ AI</th></tr></thead>
                     <tbody>
                       {ungradedList.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} style={{ textAlign: 'center', padding: '18px', color: 'var(--success)', fontWeight: 500 }}>
-                            <i className="fa-solid fa-circle-check"></i> เยี่ยมมาก! ไม่มีงานค้างตรวจแล้ว
-                          </td>
-                        </tr>
+                        <tr><td colSpan={4} style={{ textAlign: 'center', padding: '18px', color: 'var(--success)', fontWeight: 500 }}><i className="fa-solid fa-circle-check"></i> เยี่ยมมาก! ไม่มีงานค้างตรวจแล้ว</td></tr>
                       ) : (
                         ungradedList.map((r, i) => {
                           const batchAi = batchSuggestions[getRecordTrashKey(r)]?.ai;
                           return (
                             <tr key={getRecordTrashKey(r) + '_' + i}>
-                              <td>
-                                <strong>{r.stdId || '-'}</strong>
-                                <br />
-                                <small>{r.stdName || 'ไม่ระบุชื่อ'}</small>
-                              </td>
-                              <td>
-                                <span
-                                  className="badge"
-                                  style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}
-                                >
-                                  {r.session || '-'}
-                                </span>
-                                <br />
-                                <small>{r.lessonTitle || '-'}</small>
-                              </td>
-                              <td>
-                                <small>{r.attendedAt || '-'}</small>
-                              </td>
+                              <td><strong>{r.stdId || '-'}</strong><br /><small>{r.stdName || 'ไม่ระบุชื่อ'}</small></td>
+                              <td><span className="badge" style={{ background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)' }}>{r.session || '-'}</span><br /><small>{r.lessonTitle || '-'}</small></td>
+                              <td><small>{r.attendedAt || '-'}</small></td>
                               <td>
                                 {batchAi && (
                                   <div style={{ marginBottom: '6px', fontSize: '0.76rem', color: 'var(--success)', fontWeight: 600 }}>
@@ -4730,12 +3760,7 @@ export default function App() {
                                     <div style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{batchAi.feedback}</div>
                                   </div>
                                 )}
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ background: 'var(--warning)', color: 'white' }}
-                                  onClick={() => openGradingModal(r)}
-                                >
+                                <button type="button" className="btn btn-sm" style={{ background: 'var(--warning)', color: 'white' }} onClick={() => openGradingModal(r)}>
                                   <i className="fa-solid fa-pen"></i> {batchAi ? 'ดู/แก้ไขผลนี้' : 'ตรวจงานนี้'}
                                 </button>
                               </td>
@@ -4746,95 +3771,38 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-
                 <div style={{ marginTop: '14px' }}>
-                  <button type="button" className="btn btn-secondary" disabled={batchGradingBusy} onClick={() => setUngradedOpen(false)}>
-                    ปิดหน้าต่าง
-                  </button>
+                  <button type="button" className="btn btn-secondary" disabled={batchGradingBusy} onClick={() => setUngradedOpen(false)}>ปิดหน้าต่าง</button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* MODAL: AI RE-GRADE SELECTED ROWS */}
           {selectedAiModalOpen && (
             <div className="modal active">
               <div className="modal-content modal-xl" onClick={(e) => e.stopPropagation()}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '8px',
-                    flexWrap: 'wrap',
-                    marginBottom: '8px',
-                  }}
-                >
-                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
-                    <i className="fa-solid fa-wand-magic-sparkles"></i> ให้ AI ช่วยตรวจ / ตรวจใหม่รายการที่เลือก ({selectedAiItems.length})
-                  </h3>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-secondary"
-                    disabled={selectedAiBusy}
-                    onClick={() => setSelectedAiModalOpen(false)}
-                  >
-                    <i className="fa-solid fa-xmark"></i> ปิด
-                  </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}><i className="fa-solid fa-wand-magic-sparkles"></i> ให้ AI ช่วยตรวจ / ตรวจใหม่รายการที่เลือก ({selectedAiItems.length})</h3>
+                  <button type="button" className="btn btn-xs btn-secondary" disabled={selectedAiBusy} onClick={() => setSelectedAiModalOpen(false)}><i className="fa-solid fa-xmark"></i> ปิด</button>
                 </div>
-
-                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                  ตรวจสอบคะแนนเดิมเทียบกับคะแนนใหม่ที่ AI แนะนำ (คุณครูสามารถแก้ตัวเลขคะแนนหรือคำแนะนำก่อนกดบันทึกได้ครับ)
-                </p>
-
+                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '12px' }}>ตรวจสอบคะแนนเดิมเทียบกับคะแนนใหม่ที่ AI แนะนำ (คุณครูสามารถแก้ตัวเลขคะแนนหรือคำแนะนำก่อนกดบันทึกได้ครับ)</p>
                 {selectedAiSkippedCount > 0 && (
-                  <div
-                    style={{
-                      background: '#FFFBEB',
-                      border: '1px solid #FDE68A',
-                      color: '#92400E',
-                      padding: '8px 12px',
-                      borderRadius: '10px',
-                      fontSize: '0.82rem',
-                      marginBottom: '10px',
-                    }}
-                  >
+                  <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', padding: '8px 12px', borderRadius: '10px', fontSize: '0.82rem', marginBottom: '10px' }}>
                     <i className="fa-solid fa-circle-info"></i> ข้าม {selectedAiSkippedCount} รายการที่ยังไม่มีคำตอบใบงานออนไลน์ (เช่น ยังไม่ส่งงาน หรือเป็นคะแนนในชั้นเรียน)
                   </div>
                 )}
-
                 {selectedAiProgress && (
-                  <div
-                    style={{
-                      background: '#FAF5FF',
-                      border: '1px solid var(--border-soft)',
-                      padding: '10px 14px',
-                      borderRadius: '10px',
-                      fontSize: '0.84rem',
-                      color: 'var(--pastel-purple)',
-                      marginBottom: '12px',
-                    }}
-                  >
+                  <div style={{ background: '#FAF5FF', border: '1px solid var(--border-soft)', padding: '10px 14px', borderRadius: '10px', fontSize: '0.84rem', color: 'var(--pastel-purple)', marginBottom: '12px' }}>
                     <i className="fa-solid fa-spinner fa-spin"></i> {selectedAiProgress}
                   </div>
                 )}
-
                 {selectedAiItems.length > 0 && (
                   <div className="table-container" style={{ maxHeight: '420px', overflowY: 'auto' }}>
                     <table>
                       <thead>
                         <tr>
                           <th style={{ width: '36px' }}>
-                            <input
-                              type="checkbox"
-                              checked={selectedAiItems.every((it) => it.include)}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setSelectedAiItems((prev) =>
-                                  prev.map((it) => ({ ...it, include: checked }))
-                                );
-                              }}
-                            />
+                            <input type="checkbox" checked={selectedAiItems.every((it) => it.include)} onChange={(e) => { const checked = e.target.checked; setSelectedAiItems((prev) => prev.map((it) => ({ ...it, include: checked }))); }} />
                           </th>
                           <th>ผู้เรียน / บทเรียน</th>
                           <th style={{ width: '95px' }}>คะแนนเดิม</th>
@@ -4846,92 +3814,26 @@ export default function App() {
                         {selectedAiItems.map((item) => (
                           <tr key={item.key}>
                             <td>
-                              <input
-                                type="checkbox"
-                                checked={item.include}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setSelectedAiItems((prev) =>
-                                    prev.map((it) =>
-                                      it.key === item.key ? { ...it, include: checked } : it
-                                    )
-                                  );
-                                }}
-                              />
+                              <input type="checkbox" checked={item.include} onChange={(e) => { const checked = e.target.checked; setSelectedAiItems((prev) => prev.map((it) => (it.key === item.key ? { ...it, include: checked } : it))); }} />
                             </td>
                             <td>
-                              <strong>{item.record.stdId}</strong>
-                              <br />
-                              <small>{item.record.stdName || 'ไม่ระบุชื่อ'}</small>
-                              <br />
-                              <span
-                                className="badge"
-                                style={{
-                                  marginTop: '4px',
-                                  background: 'var(--pastel-purple-light)',
-                                  color: 'var(--pastel-purple)',
-                                  fontSize: '0.7rem',
-                                }}
-                              >
-                                {item.record.session}
-                              </span>
+                              <strong>{item.record.stdId}</strong><br /><small>{item.record.stdName || 'ไม่ระบุชื่อ'}</small><br />
+                              <span className="badge" style={{ marginTop: '4px', background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)', fontSize: '0.7rem' }}>{item.record.session}</span>
                             </td>
-                            <td>
-                              {item.oldScore !== null ? (
-                                <span className="badge badge-wait">{item.oldScore}/10</span>
-                              ) : (
-                                <span className="badge badge-fail">รอตรวจ</span>
-                              )}
-                            </td>
+                            <td>{item.oldScore !== null ? <span className="badge badge-wait">{item.oldScore}/10</span> : <span className="badge badge-fail">รอตรวจ</span>}</td>
                             <td>
                               <input
-                                type="number"
-                                min={0}
-                                max={10}
-                                step={0.5}
-                                value={item.newScore}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setSelectedAiItems((prev) =>
-                                    prev.map((it) =>
-                                      it.key === item.key ? { ...it, newScore: val } : it
-                                    )
-                                  );
-                                }}
-                                style={{
-                                  width: '78px',
-                                  padding: '6px 8px',
-                                  borderRadius: '8px',
-                                  border: '1px solid var(--border-soft)',
-                                  fontWeight: 600,
-                                  color: 'var(--pastel-purple)',
-                                }}
+                                type="number" min={0} max={10} step={0.5} value={item.newScore}
+                                onChange={(e) => { const val = e.target.value; setSelectedAiItems((prev) => prev.map((it) => (it.key === item.key ? { ...it, newScore: val } : it))); }}
+                                style={{ width: '78px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border-soft)', fontWeight: 600, color: 'var(--pastel-purple)' }}
                               />
-                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                                {item.ai.mode === 'ai-hybrid' ? 'Gemini AI' : 'โหมดในเครื่อง'}
-                              </div>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '4px' }}>{item.ai.mode === 'ai-hybrid' ? 'Gemini AI' : 'โหมดในเครื่อง'}</div>
                             </td>
                             <td>
                               <textarea
-                                rows={3}
-                                value={item.feedback}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setSelectedAiItems((prev) =>
-                                    prev.map((it) =>
-                                      it.key === item.key ? { ...it, feedback: val } : it
-                                    )
-                                  );
-                                }}
-                                style={{
-                                  width: '100%',
-                                  minWidth: '240px',
-                                  padding: '7px 9px',
-                                  borderRadius: '8px',
-                                  border: '1px solid var(--border-soft)',
-                                  fontSize: '0.82rem',
-                                  lineHeight: 1.5,
-                                }}
+                                rows={3} value={item.feedback}
+                                onChange={(e) => { const val = e.target.value; setSelectedAiItems((prev) => prev.map((it) => (it.key === item.key ? { ...it, feedback: val } : it))); }}
+                                style={{ width: '100%', minWidth: '240px', padding: '7px 9px', borderRadius: '8px', border: '1px solid var(--border-soft)', fontSize: '0.82rem', lineHeight: 1.5 }}
                               />
                             </td>
                           </tr>
@@ -4940,86 +3842,45 @@ export default function App() {
                     </table>
                   </div>
                 )}
-
                 <div className="modal-actions-row" style={{ marginTop: '14px' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={selectedAiBusy}
-                    onClick={() => setSelectedAiModalOpen(false)}
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ background: 'var(--success)' }}
-                    disabled={
-                      selectedAiBusy ||
-                      selectedAiItems.filter((it) => it.include).length === 0
-                    }
-                    onClick={saveSelectedAiReviews}
-                  >
-                    <i className="fa-solid fa-cloud-arrow-up"></i> อนุมัติและบันทึกคะแนนใหม่ (
-                    {selectedAiItems.filter((it) => it.include).length} รายการ)
+                  <button type="button" className="btn btn-secondary" disabled={selectedAiBusy} onClick={() => setSelectedAiModalOpen(false)}>ยกเลิก</button>
+                  <button type="button" className="btn" style={{ background: 'var(--success)' }} disabled={selectedAiBusy || selectedAiItems.filter((it) => it.include).length === 0} onClick={saveSelectedAiReviews}>
+                    <i className="fa-solid fa-cloud-arrow-up"></i> อนุมัติและบันทึกคะแนนใหม่ ({selectedAiItems.filter((it) => it.include).length} รายการ)
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* MODAL: TERM ATTENDANCE (LOCKED) */}
           {attModalOpen && (
             <div className="modal active">
               <div className="modal-content" onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
-                    <i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียนรวมทั้งเทอม
-                  </h3>
-                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setAttModalOpen(false)}>
-                    <i className="fa-solid fa-xmark"></i> ปิด
-                  </button>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}><i className="fa-solid fa-user-check"></i> กรอกคะแนนเข้าเรียนรวมทั้งเทอม</h3>
+                  <button type="button" className="btn btn-xs btn-secondary" onClick={() => setAttModalOpen(false)}><i className="fa-solid fa-xmark"></i> ปิด</button>
                 </div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                  พิมพ์รหัสนักศึกษาหรือชื่อเพื่อค้นหาและดึงข้อมูลทันที (ไม่ต้องเลื่อนหาในแถบรายการ)
-                </p>
-
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>พิมพ์รหัสนักศึกษาหรือชื่อเพื่อค้นหาและดึงข้อมูลทันที (ไม่ต้องเลื่อนหาในแถบรายการ)</p>
                 <StudentQuickLookup
                   students={uniqueStudentsList}
                   getExtraBadge={(sid) => {
                     const norm = normalizeStdId(sid);
-                    const sc = getTermAttendanceScore(
-                      sid,
-                      records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm)
-                    );
+                    const sc = getTermAttendanceScore(sid, records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm));
                     return sc !== null ? `เดิม: ${sc} คะแนน` : null;
                   }}
                   onSelectStudent={(u) => {
-                    const cleanId = sanitizeStudentIdInput(u.stdId);
-                    setAttStdId(cleanId);
+                    setAttStdId(sanitizeStudentIdInput(u.stdId));
                     setAttStdName(u.stdName);
                     const norm = normalizeStdId(u.stdId);
-                    const existingScore = getTermAttendanceScore(
-                      u.stdId,
-                      records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm)
-                    );
+                    const existingScore = getTermAttendanceScore(u.stdId, records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm));
                     setAttScore(existingScore !== null ? String(existingScore) : '');
                     setTimeout(() => attScoreInputRef.current?.focus(), 50);
                   }}
-                  onUseNewId={(newId) => {
-                    setAttStdId(sanitizeStudentIdInput(newId));
-                    setAttStdName('');
-                    setAttScore('');
-                  }}
+                  onUseNewId={(newId) => { setAttStdId(sanitizeStudentIdInput(newId)); setAttStdName(''); setAttScore(''); }}
                 />
-
                 <div className="input-group">
                   <label>รหัสนักศึกษา (พิมพ์ครบ 10 หลักเพื่อดึงชื่ออัตโนมัติได้ทันที)</label>
                   <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={10}
-                    value={attStdId}
+                    type="text" inputMode="numeric" maxLength={10} value={attStdId}
                     onChange={(e) => {
                       const cleanVal = sanitizeStudentIdInput(e.target.value);
                       setAttStdId(cleanVal);
@@ -5028,10 +3889,7 @@ export default function App() {
                         const hit = uniqueStudentsList.find((u) => normalizeStdId(u.stdId) === norm);
                         if (hit) {
                           setAttStdName(hit.stdName);
-                          const sc = getTermAttendanceScore(
-                            hit.stdId,
-                            records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm)
-                          );
+                          const sc = getTermAttendanceScore(hit.stdId, records.filter((r) => normalizeStdId(r.stdId || r.stdid) === norm));
                           setAttScore(sc !== null ? String(sc) : '');
                           setTimeout(() => attScoreInputRef.current?.focus(), 50);
                         }
@@ -5043,123 +3901,37 @@ export default function App() {
                 </div>
                 <div className="input-group">
                   <label>ชื่อ - นามสกุล นักศึกษา</label>
-                  <input
-                    type="text"
-                    value={attStdName}
-                    onChange={(e) => setAttStdName(e.target.value)}
-                    placeholder="ชื่อ นามสกุล จริง"
-                  />
+                  <input type="text" value={attStdName} onChange={(e) => setAttStdName(e.target.value)} placeholder="ชื่อ นามสกุล จริง" />
                 </div>
                 <div className="input-group">
                   <label>คะแนนเข้าเรียนรวมทั้งเทอม</label>
-                  <input
-                    ref={attScoreInputRef}
-                    type="number"
-                    min={0}
-                    step={0.5}
-                    value={attScore}
-                    onChange={(e) => setAttScore(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !attBusy) saveAttendanceScore();
-                    }}
-                    placeholder="กรอกคะแนนเข้าเรียนรวมทั้งเทอม"
-                  />
+                  <input ref={attScoreInputRef} type="number" min={0} step={0.5} value={attScore} onChange={(e) => setAttScore(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !attBusy) saveAttendanceScore(); }} placeholder="กรอกคะแนนเข้าเรียนรวมทั้งเทอม" />
                 </div>
-
                 <div className="modal-actions-row" style={{ marginBottom: '15px' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setAttModalOpen(false)}>
-                    ปิด
-                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setAttModalOpen(false)}>ปิด</button>
                   <button type="button" className="btn" disabled={attBusy} onClick={saveAttendanceScore}>
-                    {attBusy ? (
-                      <>
-                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลงชีต...
-                      </>
-                    ) : (
-                      'บันทึกคะแนนเข้าเรียน'
-                    )}
+                    {attBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลงชีต...</> : 'บันทึกคะแนนเข้าเรียน'}
                   </button>
                 </div>
-
                 <div style={{ borderTop: '1px dashed var(--border-hairline)', paddingTop: '12px' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '8px',
-                      flexWrap: 'wrap',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <h4 style={{ fontSize: '0.9rem', color: 'var(--pastel-purple)', margin: 0 }}>
-                      รายการคะแนนเข้าเรียนที่บันทึกไว้ ({attSavedEntries.length})
-                    </h4>
-                    <input
-                      type="text"
-                      value={attListSearch}
-                      onChange={(e) => setAttListSearch(e.target.value)}
-                      placeholder="ค้นหารหัส/ชื่อในรายการ..."
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '9px',
-                        border: '1px solid var(--border-soft)',
-                        fontSize: '0.82rem',
-                        width: '210px',
-                        background: 'white',
-                      }}
-                    />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    <h4 style={{ fontSize: '0.9rem', color: 'var(--pastel-purple)', margin: 0 }}>รายการคะแนนเข้าเรียนที่บันทึกไว้ ({attSavedEntries.length})</h4>
+                    <input type="text" value={attListSearch} onChange={(e) => setAttListSearch(e.target.value)} placeholder="ค้นหารหัส/ชื่อในรายการ..." style={{ padding: '6px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.82rem', width: '210px', background: 'white' }} />
                   </div>
                   <div className="table-container" style={{ maxHeight: '200px', overflowY: 'auto' }}>
                     <table>
-                      <thead>
-                        <tr>
-                          <th>รหัส / ชื่อนักศึกษา</th>
-                          <th>คะแนนเข้าเรียนทั้งเทอม</th>
-                          <th>แก้ไข</th>
-                        </tr>
-                      </thead>
+                      <thead><tr><th>รหัส / ชื่อนักศึกษา</th><th>คะแนนเข้าเรียนทั้งเทอม</th><th>แก้ไข</th></tr></thead>
                       <tbody>
                         {(() => {
                           const q = attListSearch.trim().toLowerCase();
-                          const shown = q
-                            ? attSavedEntries.filter(
-                                (item) =>
-                                  item.stdId.toLowerCase().includes(q) ||
-                                  (item.stdName || '').toLowerCase().includes(q)
-                              )
-                            : attSavedEntries;
-                          if (shown.length === 0) {
-                            return (
-                              <tr>
-                                <td colSpan={3} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                                  {q ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีรายการคะแนนเข้าเรียนที่บันทึกไว้'}
-                                </td>
-                              </tr>
-                            );
-                          }
+                          const shown = q ? attSavedEntries.filter((item) => item.stdId.toLowerCase().includes(q) || (item.stdName || '').toLowerCase().includes(q)) : attSavedEntries;
+                          if (shown.length === 0) return <tr><td colSpan={3} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{q ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีรายการคะแนนเข้าเรียนที่บันทึกไว้'}</td></tr>;
                           return shown.map((item) => (
                             <tr key={item.stdId}>
+                              <td><strong>{item.stdId}</strong><br /><small>{item.stdName || '-'}</small></td>
+                              <td><span className="badge badge-pass">{item.score} คะแนน</span></td>
                               <td>
-                                <strong>{item.stdId}</strong>
-                                <br />
-                                <small>{item.stdName || '-'}</small>
-                              </td>
-                              <td>
-                                <span className="badge badge-pass">{item.score} คะแนน</span>
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ background: 'var(--pastel-purple)' }}
-                                  onClick={() => {
-                                    setAttStdId(sanitizeStudentIdInput(item.stdId));
-                                    setAttStdName(item.stdName || '');
-                                    setAttScore(String(item.score));
-                                    setTimeout(() => attScoreInputRef.current?.focus(), 50);
-                                  }}
-                                >
+                                <button type="button" className="btn btn-sm" style={{ background: 'var(--pastel-purple)' }} onClick={() => { setAttStdId(sanitizeStudentIdInput(item.stdId)); setAttStdName(item.stdName || ''); setAttScore(String(item.score)); setTimeout(() => attScoreInputRef.current?.focus(), 50); }}>
                                   <i className="fa-solid fa-pen"></i>
                                 </button>
                               </td>
@@ -5174,7 +3946,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODAL: IN-CLASS + EXCEL IMPORTER */}
           <InClassModal
             isOpen={inClassOpen}
             onClose={() => setInClassOpen(false)}
@@ -5185,9 +3956,7 @@ export default function App() {
             initialStdName={inClassInitStdName}
             records={records}
             uniqueStudentsList={uniqueStudentsList}
-            onRefreshCloud={async () => {
-              await syncFromCloud(false);
-            }}
+            onRefreshCloud={async () => { await syncFromCloud(false); }}
             onUpsertRecords={handleUpsertInClassRecords}
             onAlert={showNotice}
           />
@@ -5199,9 +3968,7 @@ export default function App() {
             hasV2SheetTrash={hasV2SheetTrash}
             onRestore={restoreFromTrash}
             onPermanentDelete={permanentDeleteFromTrash}
-            onRefresh={async () => {
-              await syncFromCloud(true);
-            }}
+            onRefresh={async () => { await syncFromCloud(true); }}
           />
 
           <TeacherCmsModal
@@ -5214,135 +3981,49 @@ export default function App() {
             onSaveCmsSettings={handleCmsSaveSettings}
           />
 
-          {/* MODAL: EDIT / MIGRATE STUDENT ID (LOCKED) */}
           {editStdRecord && (
             <div className="modal active">
               <div className="modal-content" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}>
-                    <i className="fa-solid fa-user-pen"></i> แก้ไขรหัสนักศึกษา / ย้ายข้อมูล (ไม่เสียใบงาน)
-                  </h3>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-secondary"
-                    disabled={editStdBusy}
-                    onClick={() => setEditStdRecord(null)}
-                  >
-                    <i className="fa-solid fa-xmark"></i> ปิด
-                  </button>
+                  <h3 style={{ color: 'var(--pastel-purple)', margin: 0 }}><i className="fa-solid fa-user-pen"></i> แก้ไขรหัสนักศึกษา / ย้ายข้อมูล (ไม่เสียใบงาน)</h3>
+                  <button type="button" className="btn btn-xs btn-secondary" disabled={editStdBusy} onClick={() => setEditStdRecord(null)}><i className="fa-solid fa-xmark"></i> ปิด</button>
                 </div>
                 <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '12px', lineHeight: 1.55 }}>
                   คะแนนสอบ ใบงานที่ส่งแล้ว ผลการตรวจ และคะแนนเข้าเรียนทั้งหมดจะถูกย้ายไปรหัสใหม่ให้ครบถ้วนโดยไม่สูญหาย (และหากรหัสใหม่เคยส่งครั้งอื่นไว้แล้ว ระบบจะรวมคะแนนให้อัตโนมัติ)
                 </p>
-
-                <div
-                  style={{
-                    background: 'var(--pastel-purple-light)',
-                    border: '1px solid var(--border-soft)',
-                    borderRadius: '12px',
-                    padding: '10px 14px',
-                    marginBottom: '14px',
-                    fontSize: '0.84rem',
-                  }}
-                >
-                  <div>
-                    รหัสเดิม: <strong style={{ color: 'var(--danger)' }}>{editStdRecord.stdId || '-'}</strong> | ชื่อเดิม:{' '}
-                    <strong>{editStdRecord.stdName || '-'}</strong>
-                  </div>
-                  <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
-                    รายการที่เลือก: {editStdRecord.session} ({editStdRecord.lessonTitle})
-                  </div>
+                <div style={{ background: 'var(--pastel-purple-light)', border: '1px solid var(--border-soft)', borderRadius: '12px', padding: '10px 14px', marginBottom: '14px', fontSize: '0.84rem' }}>
+                  <div>รหัสเดิม: <strong style={{ color: 'var(--danger)' }}>{editStdRecord.stdId || '-'}</strong> | ชื่อเดิม: <strong>{editStdRecord.stdName || '-'}</strong></div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>รายการที่เลือก: {editStdRecord.session} ({editStdRecord.lessonTitle})</div>
                 </div>
-
                 <div className="input-group">
                   <label>รหัสนักศึกษาใหม่ (ต้องขึ้นต้นด้วย 6 และครบ 10 หลัก)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={10}
-                    value={editStdIdInput}
-                    onChange={(e) => setEditStdIdInput(sanitizeStudentIdInput(e.target.value))}
-                    placeholder="เช่น 6812000123"
-                  />
+                  <input type="text" inputMode="numeric" maxLength={10} value={editStdIdInput} onChange={(e) => setEditStdIdInput(sanitizeStudentIdInput(e.target.value))} placeholder="เช่น 6812000123" />
                   {renderStdIdValidationHint(editStdIdInput)}
                 </div>
-
                 <div className="input-group">
                   <label>ชื่อ-นามสกุลนักศึกษา</label>
-                  <input
-                    type="text"
-                    value={editStdNameInput}
-                    onChange={(e) => setEditStdNameInput(e.target.value)}
-                    placeholder="ระบุชื่อ-นามสกุลที่ถูกต้อง"
-                  />
+                  <input type="text" value={editStdNameInput} onChange={(e) => setEditStdNameInput(e.target.value)} placeholder="ระบุชื่อ-นามสกุลที่ถูกต้อง" />
                 </div>
-
                 {(() => {
-                  const oldNorm =
-                    normalizeStdId(editStdRecord.stdId || editStdRecord.stdid) ||
-                    String(editStdRecord.stdId || editStdRecord.stdid || '').trim();
-                  const sameIdCount = oldNorm
-                    ? records.filter((r) => {
-                        const rNorm = normalizeStdId(r.stdId || r.stdid) || String(r.stdId || r.stdid || '').trim();
-                        return rNorm === oldNorm;
-                      }).length
-                    : 1;
-
+                  const oldNorm = normalizeStdId(editStdRecord.stdId || editStdRecord.stdid) || String(editStdRecord.stdId || editStdRecord.stdid || '').trim();
+                  const sameIdCount = oldNorm ? records.filter((r) => (normalizeStdId(r.stdId || r.stdid) || String(r.stdId || r.stdid || '').trim()) === oldNorm).length : 1;
                   if (sameIdCount <= 1) return null;
                   return (
-                    <div
-                      style={{
-                        background: '#F0FDF4',
-                        border: '1px solid #BBF7D0',
-                        borderRadius: '12px',
-                        padding: '10px 12px',
-                        marginBottom: '14px',
-                        fontSize: '0.83rem',
-                      }}
-                    >
+                    <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '12px', padding: '10px 12px', marginBottom: '14px', fontSize: '0.83rem' }}>
                       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={editStdAllSessions}
-                          onChange={(e) => setEditStdAllSessions(e.target.checked)}
-                          style={{ marginTop: '3px' }}
-                        />
+                        <input type="checkbox" checked={editStdAllSessions} onChange={(e) => setEditStdAllSessions(e.target.checked)} style={{ marginTop: '3px' }} />
                         <span>
-                          <strong>ย้ายทุกครั้งที่ใช้รหัสเดิม &ldquo;{editStdRecord.stdId}&rdquo; ทั้งหมด ({sameIdCount} รายการ)</strong>
-                          <br />
-                          <small style={{ color: '#166534' }}>
-                            (แนะนำ) ระบบจะย้ายประวัติของเด็กคนนี้ทุกวิชาและทุกครั้งที่เคยทำไว้ไปรหัสใหม่พร้อมกันในคลิกเดียว
-                          </small>
+                          <strong>ย้ายทุกครั้งที่ใช้รหัสเดิม &ldquo;{editStdRecord.stdId}&rdquo; ทั้งหมด ({sameIdCount} รายการ)</strong><br />
+                          <small style={{ color: '#166534' }}>(แนะนำ) ระบบจะย้ายประวัติของเด็กคนนี้ทุกวิชาและทุกครั้งที่เคยทำไว้ไปรหัสใหม่พร้อมกันในคลิกเดียว</small>
                         </span>
                       </label>
                     </div>
                   );
                 })()}
-
                 <div className="modal-actions-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={editStdBusy}
-                    onClick={() => setEditStdRecord(null)}
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={editStdBusy}
-                    onClick={saveMigratedStudentRecords}
-                  >
-                    {editStdBusy ? (
-                      <>
-                        <i className="fa-solid fa-spinner fa-spin"></i> กำลังย้ายข้อมูล...
-                      </>
-                    ) : (
-                      <>
-                        <i className="fa-solid fa-cloud-arrow-up"></i> บันทึกและย้ายข้อมูลทั้งหมด
-                      </>
-                    )}
+                  <button type="button" className="btn btn-secondary" disabled={editStdBusy} onClick={() => setEditStdRecord(null)}>ยกเลิก</button>
+                  <button type="button" className="btn" disabled={editStdBusy} onClick={saveMigratedStudentRecords}>
+                    {editStdBusy ? <><i className="fa-solid fa-spinner fa-spin"></i> กำลังย้ายข้อมูล...</> : <><i className="fa-solid fa-cloud-arrow-up"></i> บันทึกและย้ายข้อมูลทั้งหมด</>}
                   </button>
                 </div>
               </div>
@@ -5352,32 +4033,12 @@ export default function App() {
           {kpcOpen && (
             <div className="modal active">
               <div className="modal-content" style={{ maxWidth: '400px', textAlign: 'center', padding: '28px 22px' }} onClick={(e) => e.stopPropagation()}>
-                <div
-                  style={{
-                    width: '62px',
-                    height: '62px',
-                    borderRadius: '18px',
-                    background: 'var(--pastel-pink-light)',
-                    color: 'var(--pastel-pink)',
-                    border: '1px solid #F5CBD6',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    margin: '0 auto 14px',
-                    fontSize: '1.75rem',
-                  }}
-                >
+                <div style={{ width: '62px', height: '62px', borderRadius: '18px', background: 'var(--pastel-pink-light)', color: 'var(--pastel-pink)', border: '1px solid #F5CBD6', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: '1.75rem' }}>
                   <i className="fa-solid fa-bell"></i>
                 </div>
-                <h3 style={{ color: 'var(--text-dark)', fontSize: '1.25rem', marginBottom: '8px' }}>
-                  {cmsSettings.kpcTitle || 'แจ้งเตือนสำคัญ'}
-                </h3>
-                <p style={{ fontSize: '1.15rem', fontWeight: 600, color: '#BE123C', marginBottom: '18px' }}>
-                  {cmsSettings.kpcMessage || 'อย่าลืมเก็บคะแนน กพช.!'}
-                </p>
-                <button type="button" className="btn" onClick={() => setKpcOpen(false)}>
-                  รับทราบ
-                </button>
+                <h3 style={{ color: 'var(--text-dark)', fontSize: '1.25rem', marginBottom: '8px' }}>{cmsSettings.kpcTitle || 'แจ้งเตือนสำคัญ'}</h3>
+                <p style={{ fontSize: '1.15rem', fontWeight: 600, color: '#BE123C', marginBottom: '18px' }}>{cmsSettings.kpcMessage || 'อย่าลืมเก็บคะแนน กพช.!'}</p>
+                <button type="button" className="btn" onClick={() => setKpcOpen(false)}>รับทราบ</button>
               </div>
             </div>
           )}
@@ -5385,21 +4046,8 @@ export default function App() {
           {lightboxSrc && (
             <div className="modal active" onClick={() => setLightboxSrc(null)}>
               <div style={{ position: 'relative', maxWidth: '92%', maxHeight: '92%' }}>
-                <SmartImage
-                  src={lightboxSrc}
-                  alt="ภาพขยายเต็มจอ"
-                  style={{
-                    width: '100%',
-                    height: 'auto',
-                    maxHeight: '85vh',
-                    objectFit: 'contain',
-                    borderRadius: '12px',
-                    boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-                  }}
-                />
-                <p style={{ color: 'white', textAlign: 'center', fontSize: '0.85rem', marginTop: '10px' }}>
-                  (คลิกพื้นที่ว่างเพื่อปิดหน้าต่าง)
-                </p>
+                <SmartImage src={lightboxSrc} alt="ภาพขยายเต็มจอ" style={{ width: '100%', height: 'auto', maxHeight: '85vh', objectFit: 'contain', borderRadius: '12px', boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }} />
+                <p style={{ color: 'white', textAlign: 'center', fontSize: '0.85rem', marginTop: '10px' }}>(คลิกพื้นที่ว่างเพื่อปิดหน้าต่าง)</p>
               </div>
             </div>
           )}
@@ -5407,24 +4055,14 @@ export default function App() {
           {maintPromptOpen && (
             <div className="modal active">
               <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
-                <h3 style={{ color: 'var(--danger)', marginBottom: '8px' }}>
-                  <i className="fa-solid fa-screwdriver-wrench"></i> เปิดโหมดปิดปรับปรุงเว็บไซต์
-                </h3>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                  นักศึกษาทุกเครื่องจะถูกล็อคตั้งแต่หน้าแรกทันที จนกว่าคุณครูจะกด &ldquo;เปิดใช้งานเว็บตามปกติ&rdquo;
-                </p>
+                <h3 style={{ color: 'var(--danger)', marginBottom: '8px' }}><i className="fa-solid fa-screwdriver-wrench"></i> เปิดโหมดปิดปรับปรุงเว็บไซต์</h3>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '12px' }}>นักศึกษาทุกเครื่องจะถูกล็อคตั้งแต่หน้าแรกทันที จนกว่าคุณครูจะกด &ldquo;เปิดใช้งานเว็บตามปกติ&rdquo;</p>
                 <div className="input-group">
                   <label>ข้อความแจ้งเตือนนักศึกษา</label>
-                  <textarea
-                    rows={3}
-                    value={maintPromptMsg}
-                    onChange={(e) => setMaintPromptMsg(e.target.value)}
-                  />
+                  <textarea rows={3} value={maintPromptMsg} onChange={(e) => setMaintPromptMsg(e.target.value)} />
                 </div>
                 <div className="modal-actions-row">
-                  <button type="button" className="btn btn-secondary" onClick={() => setMaintPromptOpen(false)}>
-                    ยกเลิก
-                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setMaintPromptOpen(false)}>ยกเลิก</button>
                   <button
                     type="button"
                     className="btn"
@@ -5449,77 +4087,30 @@ export default function App() {
       {duplicateLessonNotice && (
         <div className="modal active" style={{ zIndex: 2900 }}>
           <div className="modal-content" style={{ maxWidth: '470px', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ color: 'var(--warning)', marginBottom: '8px' }}>
-              <i className="fa-solid fa-triangle-exclamation"></i> คุณเคยเข้าเรียนและส่งใบงานนี้ไปแล้ว
-            </h3>
+            <h3 style={{ color: 'var(--warning)', marginBottom: '8px' }}><i className="fa-solid fa-triangle-exclamation"></i> คุณเคยเข้าเรียนและส่งใบงานนี้ไปแล้ว</h3>
             <p style={{ fontSize: '0.88rem', color: 'var(--text-body)', lineHeight: 1.6, marginBottom: '12px' }}>
               <strong>{duplicateLessonNotice.lesson.title}</strong> ({duplicateLessonNotice.lesson.session})
             </p>
-            <div
-              style={{
-                background: '#FFFBF7',
-                border: '1px solid var(--border-hairline)',
-                borderRadius: '12px',
-                padding: '12px',
-                fontSize: '0.85rem',
-                marginBottom: '16px',
-                lineHeight: 1.7,
-              }}
-            >
-              <div>
-                • ส่งงานเมื่อ: <strong>{duplicateLessonNotice.record.attendedAt || '-'}</strong>
-              </div>
+            <div style={{ background: '#FFFBF7', border: '1px solid var(--border-hairline)', borderRadius: '12px', padding: '12px', fontSize: '0.85rem', marginBottom: '16px', lineHeight: 1.7 }}>
+              <div>• ส่งงานเมื่อ: <strong>{duplicateLessonNotice.record.attendedAt || '-'}</strong></div>
               <div>
                 • คะแนนใบงาน:{' '}
-                <strong>
-                  {getRecordAssignmentScore(duplicateLessonNotice.record) !== null
-                    ? `${getRecordAssignmentScore(duplicateLessonNotice.record)}/10 คะแนน (ครูตรวจแล้ว)`
-                    : 'ส่งงานแล้ว (รอครูตรวจ)'}
-                </strong>
+                <strong>{getRecordAssignmentScore(duplicateLessonNotice.record) !== null ? `${getRecordAssignmentScore(duplicateLessonNotice.record)}/10 คะแนน (ครูตรวจแล้ว)` : 'ส่งงานแล้ว (รอครูตรวจ)'}</strong>
               </div>
               <div>
-                • คะแนนสอบสูงสุด:{' '}
-                <strong>{duplicateLessonNotice.record.bestQuizScore || 0}/10 คะแนน</strong>{' '}
-                (ใช้สิทธิ์สอบไปแล้ว {duplicateLessonNotice.record.quizAttempts || 0}/2 ครั้ง)
+                • คะแนนสอบสูงสุด: <strong>{duplicateLessonNotice.record.bestQuizScore || 0}/10 คะแนน</strong> (ใช้สิทธิ์สอบไปแล้ว {duplicateLessonNotice.record.quizAttempts || 0}/2 ครั้ง)
               </div>
             </div>
-
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {(Number(duplicateLessonNotice.record.quizAttempts) || 0) < 2 && (
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ background: 'var(--success)' }}
-                  onClick={() => {
-                    setDuplicateLessonNotice(null);
-                    setMatchingCompleted(true);
-                    setQuizSelected({});
-                    navigate('view-step-quiz');
-                  }}
-                >
-                  <i className="fa-solid fa-pen-to-square"></i> ข้ามไปทำแบบทดสอบครั้งที่{' '}
-                  {(Number(duplicateLessonNotice.record.quizAttempts) || 0) + 1} ทันที
+                <button type="button" className="btn" style={{ background: 'var(--success)' }} onClick={() => { setDuplicateLessonNotice(null); setMatchingCompleted(true); setQuizSelected({}); navigate('view-step-quiz'); }}>
+                  <i className="fa-solid fa-pen-to-square"></i> ข้ามไปทำแบบทดสอบครั้งที่ {(Number(duplicateLessonNotice.record.quizAttempts) || 0) + 1} ทันที
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => {
-                  setDuplicateLessonNotice(null);
-                  setReadLiked(false);
-                  navigate('view-step-read');
-                  startReadingPage(0);
-                }}
-              >
+              <button type="button" className="btn btn-outline" onClick={() => { setDuplicateLessonNotice(null); setReadLiked(false); navigate('view-step-read'); startReadingPage(0); }}>
                 <i className="fa-solid fa-book-open"></i> เข้าไปอ่านทบทวนเนื้อหา / ดูใบงานเดิม
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setDuplicateLessonNotice(null)}
-              >
-                ปิดหน้าต่าง
-              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setDuplicateLessonNotice(null)}>ปิดหน้าต่าง</button>
             </div>
           </div>
         </div>
@@ -5528,37 +4119,12 @@ export default function App() {
       {noticeDialog && (
         <div className="modal active" style={{ zIndex: 3000 }}>
           <div className="modal-content" style={{ maxWidth: '420px', textAlign: 'center', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
-            <div
-              style={{
-                width: '52px',
-                height: '52px',
-                borderRadius: '15px',
-                background: 'var(--pastel-purple-light)',
-                color: 'var(--pastel-purple)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 12px',
-                fontSize: '1.4rem',
-              }}
-            >
+            <div style={{ width: '52px', height: '52px', borderRadius: '15px', background: 'var(--pastel-purple-light)', color: 'var(--pastel-purple)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', fontSize: '1.4rem' }}>
               <i className="fa-solid fa-circle-info"></i>
             </div>
             <h3 style={{ color: 'var(--text-dark)', fontSize: '1.1rem', marginBottom: '8px' }}>{noticeDialog.title}</h3>
-            <p
-              style={{
-                fontSize: '0.9rem',
-                color: 'var(--text-body)',
-                lineHeight: 1.6,
-                whiteSpace: 'pre-wrap',
-                marginBottom: '18px',
-              }}
-            >
-              {noticeDialog.message}
-            </p>
-            <button type="button" className="btn" onClick={() => setNoticeDialog(null)}>
-              ตกลง
-            </button>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-body)', lineHeight: 1.6, whiteSpace: 'pre-wrap', marginBottom: '18px' }}>{noticeDialog.message}</p>
+            <button type="button" className="btn" onClick={() => setNoticeDialog(null)}>ตกลง</button>
           </div>
         </div>
       )}
@@ -5567,24 +4133,11 @@ export default function App() {
         <div className="modal active" style={{ zIndex: 3000 }}>
           <div className="modal-content" style={{ maxWidth: '440px', padding: '24px 20px' }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ color: confirmDialog.danger ? 'var(--danger)' : 'var(--pastel-purple)', marginBottom: '8px' }}>
-              <i className={`fa-solid ${confirmDialog.danger ? 'fa-triangle-exclamation' : 'fa-circle-question'}`}></i>{' '}
-              {confirmDialog.title}
+              <i className={`fa-solid ${confirmDialog.danger ? 'fa-triangle-exclamation' : 'fa-circle-question'}`}></i> {confirmDialog.title}
             </h3>
-            <p
-              style={{
-                fontSize: '0.9rem',
-                color: 'var(--text-body)',
-                lineHeight: 1.6,
-                whiteSpace: 'pre-wrap',
-                marginBottom: '18px',
-              }}
-            >
-              {confirmDialog.message}
-            </p>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-body)', lineHeight: 1.6, whiteSpace: 'pre-wrap', marginBottom: '18px' }}>{confirmDialog.message}</p>
             <div className="modal-actions-row">
-              <button type="button" className="btn btn-secondary" onClick={() => setConfirmDialog(null)}>
-                ยกเลิก
-              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmDialog(null)}>ยกเลิก</button>
               <button
                 type="button"
                 className="btn"
