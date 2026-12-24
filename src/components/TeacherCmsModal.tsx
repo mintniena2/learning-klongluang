@@ -1,19 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { getLessonAssignmentRubrics } from '../data/assignmentRubricsData';
 import {
+  getLessonCategoryGame,
+  getLessonGameMode,
   getLessonMatchingPairs,
-  isFlipGameLesson,
+  getLessonSequenceSteps,
   parseLegacyCodeSnippet,
   type ParsedCodeImport,
 } from '../data/coursesData';
 import type {
+  CategoryGameConfig,
   CmsSettings,
   CourseLevel,
   CoursesByLevel,
   Lesson,
+  LessonGameMode,
   LessonPage,
   MatchingPair,
   QuizQuestion,
+  SequenceStep,
 } from '../types/classroom';
 import { APPS_SCRIPT_V2_CODE, DEFAULT_CMS_SETTINGS } from '../utils/cloudSync';
 
@@ -248,7 +253,21 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
     setDraftLesson({ ...draftLesson, questions });
   };
 
+  const activeGameMode: LessonGameMode = draftLesson ? getLessonGameMode(draftLesson) : 'matching';
   const currentPairs: MatchingPair[] = draftLesson ? getLessonMatchingPairs(draftLesson) : [];
+  const currentSeqSteps: SequenceStep[] = draftLesson ? getLessonSequenceSteps(draftLesson) : [];
+  const currentCategoryCfg: CategoryGameConfig = draftLesson
+    ? getLessonCategoryGame(draftLesson)
+    : { categories: ['หมวดหมู่ 1', 'หมวดหมู่ 2'], items: [] };
+
+  const moveSequenceStep = (idx: number, dir: -1 | 1) => {
+    if (!draftLesson) return;
+    const target = idx + dir;
+    if (target < 0 || target >= currentSeqSteps.length) return;
+    const next = [...currentSeqSteps];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    setDraftLesson({ ...draftLesson, sequenceSteps: next });
+  };
 
   return (
     <div className="modal active">
@@ -306,7 +325,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
             className={`cms-tab-btn ${activeTab === 'content' ? 'active' : ''}`}
             onClick={() => setActiveTab('content')}
           >
-            <i className="fa-solid fa-book-open"></i> 2. แก้ไขเนื้อหา / ใบงาน / คีย์เวิร์ด AI
+            <i className="fa-solid fa-book-open"></i> 2. แก้ไขเนื้อหา / เกม / คีย์เวิร์ด AI
           </button>
           <button
             type="button"
@@ -518,7 +537,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                             setActiveTab('content');
                           }}
                         >
-                          <i className="fa-solid fa-pen"></i> แก้เนื้อหา/คีย์เวิร์ด
+                          <i className="fa-solid fa-pen"></i> แก้เนื้อหา/เกม/คีย์เวิร์ด
                         </button>
                         <button
                           type="button"
@@ -828,83 +847,328 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
               })}
             </div>
 
+            {/* EDITOR FOR ALL 4 GAME MODES */}
             <div className="cms-subcard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h4 style={{ fontSize: '0.94rem', color: 'var(--pastel-purple)' }}>
-                  รูปแบบเกมทบทวนก่อนทำใบงาน
+                  <i className="fa-solid fa-gamepad"></i> รูปแบบเกมทบทวนก่อนทำใบงาน
                 </h4>
                 <select
-                  style={{ padding: '6px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
-                  value={draftLesson.gameMode || (isFlipGameLesson(draftLesson) ? 'flip' : 'matching')}
+                  style={{ padding: '7px 11px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white', fontWeight: 600 }}
+                  value={activeGameMode}
                   onChange={(e) =>
                     setDraftLesson({
                       ...draftLesson,
-                      gameMode: e.target.value as 'matching' | 'flip',
+                      gameMode: e.target.value as LessonGameMode,
                     })
                   }
                 >
-                  <option value="matching">เกมจับคู่ซ้าย-ขวา</option>
-                  <option value="flip">เกมเปิดการ์ดความจำ (คว่ำไพ่)</option>
+                  <option value="matching">1. เกมจับคู่ซ้าย-ขวา</option>
+                  <option value="flip">2. เกมเปิดการ์ดความจำ (คว่ำไพ่)</option>
+                  <option value="sequence">3. เกมเรียงลำดับขั้นตอน / เหตุการณ์</option>
+                  <option value="category">4. เกมแยกหมวดหมู่ไว / ใช่หรือหลอก</option>
                 </select>
               </div>
-              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                คู่คำศัพท์-คำตอบสำหรับเกม (ปรับแก้ได้ หรือกดเพิ่มคู่ใหม่):
-              </p>
-              {currentPairs.map((pair, idx) => (
-                <div
-                  key={pair.id + '_' + idx}
-                  style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', marginBottom: '8px', alignItems: 'center' }}
-                >
-                  <input
-                    type="text"
-                    placeholder="ฝั่งซ้าย (หัวข้อ)"
-                    value={pair.term}
-                    style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
-                    onChange={(e) => {
-                      const next = [...currentPairs];
-                      next[idx] = { ...next[idx], term: e.target.value };
-                      setDraftLesson({ ...draftLesson, customMatchingPairs: next });
-                    }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="ฝั่งขวา (คำตอบ)"
-                    value={pair.match}
-                    style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
-                    onChange={(e) => {
-                      const next = [...currentPairs];
-                      next[idx] = { ...next[idx], match: e.target.value };
-                      setDraftLesson({ ...draftLesson, customMatchingPairs: next });
-                    }}
-                  />
+
+              {(activeGameMode === 'matching' || activeGameMode === 'flip') && (
+                <div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                    คู่คำศัพท์-คำตอบสำหรับเกม (ปรับแก้ได้ หรือกดเพิ่มคู่ใหม่):
+                  </p>
+                  {currentPairs.map((pair, idx) => (
+                    <div
+                      key={pair.id + '_' + idx}
+                      style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', marginBottom: '8px', alignItems: 'center' }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="ฝั่งซ้าย (หัวข้อ)"
+                        value={pair.term}
+                        style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
+                        onChange={(e) => {
+                          const next = [...currentPairs];
+                          next[idx] = { ...next[idx], term: e.target.value };
+                          setDraftLesson({ ...draftLesson, customMatchingPairs: next });
+                        }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="ฝั่งขวา (คำตอบ)"
+                        value={pair.match}
+                        style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
+                        onChange={(e) => {
+                          const next = [...currentPairs];
+                          next[idx] = { ...next[idx], match: e.target.value };
+                          setDraftLesson({ ...draftLesson, customMatchingPairs: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        style={{ background: 'var(--danger)' }}
+                        onClick={() => {
+                          const next = currentPairs.filter((_, i) => i !== idx);
+                          setDraftLesson({ ...draftLesson, customMatchingPairs: next });
+                        }}
+                      >
+                        <i className="fa-solid fa-trash"></i>
+                      </button>
+                    </div>
+                  ))}
                   <button
                     type="button"
-                    className="btn btn-xs"
-                    style={{ background: 'var(--danger)' }}
-                    onClick={() => {
-                      const next = currentPairs.filter((_, i) => i !== idx);
-                      setDraftLesson({ ...draftLesson, customMatchingPairs: next });
-                    }}
+                    className="btn btn-xs btn-outline"
+                    onClick={() =>
+                      setDraftLesson({
+                        ...draftLesson,
+                        customMatchingPairs: [
+                          ...currentPairs,
+                          { id: `pair_${Date.now()}`, term: 'หัวข้อใหม่', match: 'คำตอบที่คู่กัน' },
+                        ],
+                      })
+                    }
                   >
-                    <i className="fa-solid fa-trash"></i>
+                    <i className="fa-solid fa-plus"></i> เพิ่มคู่เกมจับคู่
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                onClick={() =>
-                  setDraftLesson({
-                    ...draftLesson,
-                    customMatchingPairs: [
-                      ...currentPairs,
-                      { id: `pair_${Date.now()}`, term: 'หัวข้อใหม่', match: 'คำตอบที่คู่กัน' },
-                    ],
-                  })
-                }
-              >
-                <i className="fa-solid fa-plus"></i> เพิ่มคู่เกมจับคู่
-              </button>
+              )}
+
+              {activeGameMode === 'sequence' && (
+                <div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                    เรียงขั้นตอนที่ถูกต้องจากบนลงล่าง (1 → {currentSeqSteps.length}) ระบบจะสลับการ์ดให้นักศึกษาเรียงเองอัตโนมัติ:
+                  </p>
+                  {currentSeqSteps.map((step, idx) => (
+                    <div
+                      key={step.id + '_' + idx}
+                      style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '8px', marginBottom: '8px', alignItems: 'center' }}
+                    >
+                      <span
+                        className="font-mono-num"
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '8px',
+                          background: 'var(--pastel-purple-light)',
+                          color: 'var(--pastel-purple-dark)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 700,
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={step.text}
+                        placeholder={`ขั้นตอนที่ ${idx + 1}`}
+                        style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
+                        onChange={(e) => {
+                          const next = [...currentSeqSteps];
+                          next[idx] = { ...next[idx], text: e.target.value };
+                          setDraftLesson({ ...draftLesson, sequenceSteps: next });
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          disabled={idx === 0}
+                          onClick={() => moveSequenceStep(idx, -1)}
+                          title="เลื่อนขึ้น"
+                        >
+                          <i className="fa-solid fa-arrow-up"></i>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          disabled={idx === currentSeqSteps.length - 1}
+                          onClick={() => moveSequenceStep(idx, 1)}
+                          title="เลื่อนลง"
+                        >
+                          <i className="fa-solid fa-arrow-down"></i>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ background: 'var(--danger)' }}
+                          disabled={currentSeqSteps.length <= 2}
+                          onClick={() => {
+                            const next = currentSeqSteps.filter((_, i) => i !== idx);
+                            setDraftLesson({ ...draftLesson, sequenceSteps: next });
+                          }}
+                        >
+                          <i className="fa-solid fa-trash"></i>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() =>
+                      setDraftLesson({
+                        ...draftLesson,
+                        sequenceSteps: [
+                          ...currentSeqSteps,
+                          { id: `seq_${Date.now()}`, text: `ขั้นตอนที่ ${currentSeqSteps.length + 1}` },
+                        ],
+                      })
+                    }
+                  >
+                    <i className="fa-solid fa-plus"></i> เพิ่มขั้นตอนใหม่
+                  </button>
+                </div>
+              )}
+
+              {activeGameMode === 'category' && (
+                <div>
+                  <div style={{ marginBottom: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                      <strong style={{ fontSize: '0.82rem', color: 'var(--text-dark)' }}>
+                        ชื่อหมวดหมู่ (ปุ่มตัวเลือก 2 - 4 หมวด):
+                      </strong>
+                      {currentCategoryCfg.categories.length < 4 && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          onClick={() =>
+                            setDraftLesson({
+                              ...draftLesson,
+                              categoryGame: {
+                                categories: [
+                                  ...currentCategoryCfg.categories,
+                                  `หมวดหมู่ที่ ${currentCategoryCfg.categories.length + 1}`,
+                                ],
+                                items: currentCategoryCfg.items,
+                              },
+                            })
+                          }
+                        >
+                          <i className="fa-solid fa-plus"></i> เพิ่มหมวดหมู่
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+                      {currentCategoryCfg.categories.map((catName, catIdx) => (
+                        <div key={catIdx} style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            value={catName}
+                            style={{ flex: 1, padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
+                            onChange={(e) => {
+                              const nextCats = [...currentCategoryCfg.categories];
+                              nextCats[catIdx] = e.target.value;
+                              setDraftLesson({
+                                ...draftLesson,
+                                categoryGame: { categories: nextCats, items: currentCategoryCfg.items },
+                              });
+                            }}
+                          />
+                          {currentCategoryCfg.categories.length > 2 && (
+                            <button
+                              type="button"
+                              className="btn btn-xs"
+                              style={{ background: 'var(--danger)' }}
+                              onClick={() => {
+                                const nextCats = currentCategoryCfg.categories.filter((_, i) => i !== catIdx);
+                                const nextItems = currentCategoryCfg.items.map((it) => ({
+                                  ...it,
+                                  categoryIndex: it.categoryIndex >= nextCats.length ? 0 : it.categoryIndex,
+                                }));
+                                setDraftLesson({
+                                  ...draftLesson,
+                                  categoryGame: { categories: nextCats, items: nextItems },
+                                });
+                              }}
+                            >
+                              <i className="fa-solid fa-xmark"></i>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                    การ์ดข้อความที่จะขึ้นให้นักศึกษาเลือกแยกหมวดหมู่:
+                  </p>
+                  {currentCategoryCfg.items.map((item, idx) => (
+                    <div
+                      key={item.id + '_' + idx}
+                      style={{ display: 'grid', gridTemplateColumns: '1fr minmax(140px, 220px) auto', gap: '8px', marginBottom: '8px', alignItems: 'center' }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="ข้อความสถานการณ์ / คำถาม..."
+                        value={item.text}
+                        style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.84rem', background: 'white' }}
+                        onChange={(e) => {
+                          const nextItems = [...currentCategoryCfg.items];
+                          nextItems[idx] = { ...nextItems[idx], text: e.target.value };
+                          setDraftLesson({
+                            ...draftLesson,
+                            categoryGame: { categories: currentCategoryCfg.categories, items: nextItems },
+                          });
+                        }}
+                      />
+                      <select
+                        value={item.categoryIndex}
+                        style={{ padding: '7px 10px', borderRadius: '9px', border: '1px solid var(--border-soft)', fontSize: '0.82rem', background: 'white' }}
+                        onChange={(e) => {
+                          const nextItems = [...currentCategoryCfg.items];
+                          nextItems[idx] = { ...nextItems[idx], categoryIndex: Number(e.target.value) };
+                          setDraftLesson({
+                            ...draftLesson,
+                            categoryGame: { categories: currentCategoryCfg.categories, items: nextItems },
+                          });
+                        }}
+                      >
+                        {currentCategoryCfg.categories.map((catName, cIdx) => (
+                          <option key={cIdx} value={cIdx}>
+                            {catName}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        style={{ background: 'var(--danger)' }}
+                        disabled={currentCategoryCfg.items.length <= 2}
+                        onClick={() => {
+                          const nextItems = currentCategoryCfg.items.filter((_, i) => i !== idx);
+                          setDraftLesson({
+                            ...draftLesson,
+                            categoryGame: { categories: currentCategoryCfg.categories, items: nextItems },
+                          });
+                        }}
+                      >
+                        <i className="fa-solid fa-trash"></i>
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() =>
+                      setDraftLesson({
+                        ...draftLesson,
+                        categoryGame: {
+                          categories: currentCategoryCfg.categories,
+                          items: [
+                            ...currentCategoryCfg.items,
+                            { id: `cat_${Date.now()}`, text: 'ข้อความการ์ดใหม่...', categoryIndex: 0 },
+                          ],
+                        },
+                      })
+                    }
+                  >
+                    <i className="fa-solid fa-plus"></i> เพิ่มการ์ดข้อความ
+                  </button>
+                </div>
+              )}
             </div>
 
             <button
@@ -1265,8 +1529,8 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                   border: '1px solid var(--border-hairline)',
                 }}
               >
-                <strong>วิธีอัปเดต Apps Script (v3.1) เพื่อใช้บุคลิกใหม่กับ Gemini AI:</strong>
-                <br />1. กดคัดลอกโค้ด Apps Script v3.1 ด้านล่างไปวางแทนที่ของเดิมใน Google Sheet &gt; ส่วนขยาย &gt; Apps Script
+                <strong>วิธีอัปเดต Apps Script (v3.2) เพื่อใช้บุคลิกใหม่กับ Gemini AI:</strong>
+                <br />1. กดคัดลอกโค้ด Apps Script v3.2 ด้านล่างไปวางแทนที่ของเดิมใน Google Sheet &gt; ส่วนขยาย &gt; Apps Script
                 <br />2. (สำหรับผู้ใช้ครั้งแรก) ใส่ <code>GEMINI_API_KEY</code> ใน Project Settings &gt; Script Properties
                 <br />3. กด Deploy &gt; Manage deployments &gt; แก้ไขเป็น <strong>New version</strong> แล้วกด Deploy
                 <div style={{ marginTop: '8px' }}>
@@ -1283,7 +1547,7 @@ export const TeacherCmsModal: React.FC<TeacherCmsModalProps> = ({
                       }
                     }}
                   >
-                    <i className="fa-solid fa-copy"></i> {copiedScript ? 'คัดลอกโค้ด Apps Script v3.1 แล้ว!' : 'คัดลอกโค้ด Apps Script v3.1'}
+                    <i className="fa-solid fa-copy"></i> {copiedScript ? 'คัดลอกโค้ด Apps Script v3.2 แล้ว!' : 'คัดลอกโค้ด Apps Script v3.2'}
                   </button>
                 </div>
               </div>
