@@ -1,4 +1,3 @@
-tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InClassModal } from './components/InClassModal';
 import { RosterReportModal } from './components/RosterReportModal';
