@@ -114,12 +114,21 @@ export interface StudentRecord {
   termattendancescore?: number | string;
 }
 
+export interface RosterColumnDef {
+  key: string;
+  label: string;
+  required?: boolean;
+}
+
 export interface RosterStudentEntry {
   stdId: string;
   stdName: string;
   level: CourseLevel;
   term: string;
   groupName?: string;
+  extraFields?: Record<string, string>;
+  manualStatus?: string;
+  teacherNote?: string;
 }
 
 export interface TrashedRecord {
